@@ -1012,6 +1012,19 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::MovedWindow(h)) => {
+                if st.cfg.bar.reserve_space && matches!(st.cfg.bar.hide, Hide::Never | Hide::Covered) && st.cfg.general.replace_taskbar && !self.run.trial {
+                    let mon_id = st.wins.iter().find(|w| w.hwnd == h).map(|w| w.monitor).unwrap_or(st.main);
+                    if !self.covered.contains(&mon_id) {
+                        let is_top = st.cfg.bar.edge == Edge::Top;
+                        if let Some(s) = self.screen(mon_id) {
+                            let strip_px = (crate::layout::STRIP * s.scale).round() as i32;
+                            wins::clamp_out_of_bar(h, &s.m, is_top, strip_px);
+                        }
+                    }
+                }
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Minimized(h)) => {
                 if wins::genie_enabled() {
                     if let Some(id) = st.owner.get(&h).cloned() {

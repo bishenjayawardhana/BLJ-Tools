@@ -1035,6 +1035,66 @@ pub fn is_fullscreen_on(mon: &crate::util::Monitor) -> bool {
     }
 }
 
+/// Clamps a non-fullscreen, non-minimized window out of the reserved bar strip so floating
+/// windows cannot overlap or hide behind the bar when `reserve_space` is active.
+pub fn clamp_out_of_bar(h: isize, mon: &crate::util::Monitor, top: bool, strip_px: i32) {
+    if h == 0 || strip_px <= 0 {
+        return;
+    }
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) {
+            return;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(w, Some(&mut pid));
+        if pid == GetCurrentProcessId() || is_excluded_class(&class(w)) {
+            return;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        if overlay_style(ex) || fullscreen(h).is_some() {
+            return;
+        }
+        if MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize != mon.id {
+            return;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(w, &mut r).is_err() {
+            return;
+        }
+        let ww = r.right - r.left;
+        let wh = r.bottom - r.top;
+        if ww <= 0 || wh <= 0 {
+            return;
+        }
+        let (new_y, new_h) = if top {
+            let min_y = mon.y + strip_px;
+            if r.top >= min_y {
+                return;
+            }
+            let max_h = (mon.y + mon.h - min_y).max(120);
+            (min_y, wh.min(max_h))
+        } else {
+            let max_bottom = mon.y + mon.h - strip_px;
+            if r.bottom <= max_bottom {
+                return;
+            }
+            let max_h = (max_bottom - mon.y).max(120);
+            let clamped_h = wh.min(max_h);
+            ((max_bottom - clamped_h).max(mon.y), clamped_h)
+        };
+        let _ = SetWindowPos(
+            w,
+            None,
+            r.left,
+            new_y,
+            ww,
+            new_h,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+    }
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
@@ -1109,6 +1169,8 @@ pub fn listed_game(exe: &str) -> bool {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
+    /// A window finished moving or resizing.
+    MovedWindow(isize),
     /// A window was minimized externally (e.g. via its title-bar minimize button).
     Minimized(isize),
     /// Another process took the foreground.
@@ -1233,8 +1295,8 @@ pub fn watch(post: Post<Change>) {
                     Change::List
                 }
             }
-            // It may be on another screen now, which changes the list.
-            EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            // It may be on another screen now, which changes the list, and may need clamping out of the bar.
+            EVENT_SYSTEM_MOVESIZEEND => Change::MovedWindow(id(h)),
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {

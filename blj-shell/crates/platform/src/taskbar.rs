@@ -242,7 +242,41 @@ impl Strip {
         let (from, to) = if top { (m.y, m.y + height) } else { (m.y + m.h - height, m.y + m.h) };
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
         let strip = [self.hwnd as i64, edge as i64, m.x as i64, from as i64, (m.x + m.w) as i64, to as i64];
-        ask(move || send_out(strip));
+        ask(move || {
+            send_out(strip);
+            snap_desktop_icons();
+        });
+    }
+}
+
+fn snap_desktop_icons() {
+    unsafe {
+        const LVM_ARRANGE: u32 = 0x1016;
+        const LVA_SNAPTOGRID: usize = 0x0005;
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).ok();
+        let mut def = progman.and_then(|p| FindWindowExW(Some(p), None, w!("SHELLDLL_DefView"), PCWSTR::null()).ok());
+        if def.is_none() {
+            let mut ww = HWND::default();
+            while let Ok(next) = FindWindowExW(None, Some(ww), w!("WorkerW"), PCWSTR::null()) {
+                if next.0.is_null() {
+                    break;
+                }
+                if let Ok(d) = FindWindowExW(Some(next), None, w!("SHELLDLL_DefView"), PCWSTR::null()) {
+                    if !d.0.is_null() {
+                        def = Some(d);
+                        break;
+                    }
+                }
+                ww = next;
+            }
+        }
+        if let Some(d) = def {
+            if let Ok(lv) = FindWindowExW(Some(d), None, w!("SysListView32"), PCWSTR::null()) {
+                if !lv.0.is_null() {
+                    let _ = PostMessageW(Some(lv), LVM_ARRANGE, WPARAM(LVA_SNAPTOGRID), LPARAM(0));
+                }
+            }
+        }
     }
 }
 impl Drop for Strip {
