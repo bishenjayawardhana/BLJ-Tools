@@ -2176,6 +2176,14 @@ foreach ($p in $json.pinnedList) {
 if ($pins.Count -gt 0) {
     $cfgPath = "$env:LOCALAPPDATA\BLJ_Glass\config.toml"
     $raw = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw } else { "[bar]`n" }
+    $grouped = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($m in [regex]::Matches($raw, '(?ms)\[\[bar\.start_folders\]\].*?(?=\[\[|\[[a-z]|\z)')) {
+        foreach ($q in [regex]::Matches($m.Value, '"([^"]+)"|''([^'']+)''')) {
+            $val = if ($q.Groups[1].Success) { $q.Groups[1].Value.Replace('\\','\') } else { $q.Groups[2].Value }
+            if ($val) { $null = $grouped.Add($val) }
+        }
+    }
+    $pins = @($pins | Where-Object { -not $grouped.Contains($_) })
     $lines = $raw -split "`r?`n" | Where-Object { -not $_.Trim().StartsWith("start_pins =") }
     $pinsToml = "start_pins = [" + (($pins | ForEach-Object { '"' + ($_.Replace('\','\\')) + '"' }) -join ", ") + "]"
     $out = New-Object System.Collections.Generic.List[string]
