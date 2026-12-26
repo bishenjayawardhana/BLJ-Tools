@@ -336,6 +336,134 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
     tx
 }
 
+/// Windows display projection topology (`Win+P`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectMode {
+    Internal,
+    Clone,
+    Extend,
+    External,
+}
+
+pub fn current_project_mode() -> ProjectMode {
+    unsafe {
+        let (mut np, mut nm) = (0, 0);
+        if GetDisplayConfigBufferSizes(QDC_ALL_PATHS | QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm) != ERROR_SUCCESS {
+            return ProjectMode::Internal;
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+        let mut topo = DISPLAYCONFIG_TOPOLOGY_ID::default();
+        if QueryDisplayConfig(QDC_ALL_PATHS | QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), Some(&mut topo)) == ERROR_SUCCESS {
+            if topo == DISPLAYCONFIG_TOPOLOGY_CLONE {
+                return ProjectMode::Clone;
+            }
+            if topo == DISPLAYCONFIG_TOPOLOGY_EXTEND {
+                return ProjectMode::Extend;
+            }
+            if topo == DISPLAYCONFIG_TOPOLOGY_EXTERNAL {
+                return ProjectMode::External;
+            }
+        }
+    }
+    ProjectMode::Internal
+}
+
+pub fn set_project_mode(mode: ProjectMode) -> bool {
+    let flag = match mode {
+        ProjectMode::Internal => SDC_TOPOLOGY_INTERNAL,
+        ProjectMode::Clone => SDC_TOPOLOGY_CLONE,
+        ProjectMode::Extend => SDC_TOPOLOGY_EXTEND,
+        ProjectMode::External => SDC_TOPOLOGY_EXTERNAL,
+    };
+    unsafe { SetDisplayConfig(None, None, flag | SDC_APPLY) == 0 }
+}
+
+/// System-level hardware/Fn-key OSD events (brightness, airplane mode, touchpad).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SystemOsdEvent {
+    Brightness(f32),
+    Airplane(bool),
+    Touchpad(bool),
+}
+
+fn read_airplane_mode() -> Option<bool> {
+    crate::util::reg_u32(
+        windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+        "SYSTEM\\CurrentControlSet\\Control\\RadioManagement\\SystemRadioState",
+        "",
+    )
+    .map(|v| v != 0)
+}
+
+fn read_touchpad_enabled() -> Option<bool> {
+    crate::util::reg_u32(
+        windows::Win32::System::Registry::HKEY_CURRENT_USER,
+        "Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status",
+        "Enabled",
+    )
+    .map(|v| v != 0)
+}
+
+/// Watches Airplane Mode, Precision Touchpad, and built-in panel brightness for external/Fn-key changes.
+pub fn watch_system_osd(post: Post<SystemOsdEvent>) {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Registry::*;
+
+    // Event-driven registry watcher for Airplane Mode (zero polling).
+    let post_air = post.clone();
+    crate::util::thread("osd-airplane", move || unsafe {
+        let mut hkey = HKEY::default();
+        let path = HSTRING::from("SYSTEM\\CurrentControlSet\\Control\\RadioManagement\\SystemRadioState");
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, &path, None, KEY_NOTIFY | KEY_READ, &mut hkey).is_ok() {
+            let mut last = read_airplane_mode();
+            while RegNotifyChangeKeyValue(hkey, false, REG_NOTIFY_CHANGE_LAST_SET, None, false).is_ok() {
+                let now = read_airplane_mode();
+                if now != last {
+                    last = now;
+                    if let Some(on) = now {
+                        post_air(SystemOsdEvent::Airplane(on));
+                    }
+                }
+            }
+            let _ = RegCloseKey(hkey);
+        }
+    });
+
+    // Event-driven registry watcher for Touchpad On/Off (zero polling).
+    let post_tp = post.clone();
+    crate::util::thread("osd-touchpad", move || unsafe {
+        let mut hkey = HKEY::default();
+        let path = HSTRING::from("Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status");
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &path, None, KEY_NOTIFY | KEY_READ, &mut hkey).is_ok() {
+            let mut last = read_touchpad_enabled();
+            while RegNotifyChangeKeyValue(hkey, false, REG_NOTIFY_CHANGE_LAST_SET, None, false).is_ok() {
+                let now = read_touchpad_enabled();
+                if now != last {
+                    last = now;
+                    if let Some(on) = now {
+                        post_tp(SystemOsdEvent::Touchpad(on));
+                    }
+                }
+            }
+            let _ = RegCloseKey(hkey);
+        }
+    });
+
+    // Lightweight panel brightness watcher (only runs on laptops with `\\.\LCD`).
+    if let Some(mut last) = panel(None) {
+        crate::util::thread("osd-brightness", move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if let Some(now) = panel(None) {
+                if (now - last).abs() > 0.005 {
+                    last = now;
+                    post(SystemOsdEvent::Brightness(now));
+                }
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

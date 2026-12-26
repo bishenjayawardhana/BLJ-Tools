@@ -9,6 +9,13 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockKind {
+    Caps,
+    Num,
+    Scroll,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
     /// The Windows key on its own.
@@ -20,6 +27,10 @@ pub enum Key {
     Search,
     /// Win+V: what was copied.
     Clips,
+    /// Win+P: project / display topology switcher.
+    Project,
+    /// CapsLock / NumLock / ScrollLock state change notification (not swallowed).
+    ToggleLock(LockKind),
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -179,6 +190,17 @@ impl Machine {
             if let Some(k) = k {
                 return Verdict { swallow: true, mask: false, key: (down && !(was && k == Key::Mute)).then_some(k) };
             }
+            if down && !was {
+                let lock = match v {
+                    VK_CAPITAL => Some(LockKind::Caps),
+                    VK_NUMLOCK => Some(LockKind::Num),
+                    VK_SCROLL => Some(LockKind::Scroll),
+                    _ => None,
+                };
+                if let Some(kind) = lock {
+                    return Verdict { swallow: false, mask: false, key: Some(Key::ToggleLock(kind)) };
+                }
+            }
         }
         if v == VK_TAB && self.alt && !self.win && on.alt_tab {
             self.alt_kept = true;
@@ -196,6 +218,7 @@ impl Machine {
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
+                    0x50 if !self.shift => Some(Key::Project),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
                     _ => None,

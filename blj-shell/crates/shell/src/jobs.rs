@@ -29,6 +29,7 @@ pub enum Msg {
     Sound(os::audio::Sound),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
+    SystemOsd(os::power::SystemOsdEvent),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
     Tray(os::tray::Event),

@@ -56,6 +56,7 @@ pub enum Quick {
     Sound,
     Power,
     Share,
+    Project,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,6 +243,7 @@ pub enum Act {
     ColorPicker,
     OpenSystemTool(SystemTool),
     Share(ShareAct),
+    Project(os::power::ProjectMode),
     Quit,
     RestartExplorer,
 }
@@ -343,10 +345,19 @@ pub struct Shot {
 
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
+pub struct Osd {
+    pub icon: char,
+    pub label: String,
+    pub value: Option<f32>,
+    pub until: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Osd,
     Toast,
     Shot,
     Code,
@@ -598,6 +609,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub osd: Option<Osd>,
+    pub project_mode: os::power::ProjectMode,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -697,6 +710,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            osd: None,
+            project_mode: os::power::ProjectMode::Internal,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -872,6 +887,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.osd.as_ref().is_some_and(|o| o.until > now) {
+            Pill::Osd
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot

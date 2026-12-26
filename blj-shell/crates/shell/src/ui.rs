@@ -57,6 +57,10 @@ pub mod g {
     pub const PASTE: char = '\u{E77F}';
     pub const CAMERA: char = '\u{E722}';
     pub const MIC: char = '\u{E720}';
+    pub const MIC_OFF: char = '\u{EC54}';
+    pub const AIRPLANE: char = '\u{E709}';
+    pub const TOUCHPAD: char = '\u{EFA5}';
+    pub const PROJECT: char = '\u{E7F3}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';

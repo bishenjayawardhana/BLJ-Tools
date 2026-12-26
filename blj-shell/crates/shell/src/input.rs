@@ -672,6 +672,15 @@ impl App {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }
+    pub fn show_osd(&mut self, icon: char, label: impl Into<String>, value: Option<f32>) {
+        self.st.osd = Some(Osd {
+            icon,
+            label: label.into(),
+            value,
+            until: Instant::now() + Duration::from_millis(1500),
+        });
+        self.dirty |= topic::SOUND | topic::PILL;
+    }
 
     // Text.
 
@@ -1018,6 +1027,22 @@ impl App {
             }
             Key::Search => toggle(self, What::Start),
             Key::Clips => toggle(self, What::Clips),
+            Key::Project => {
+                self.st.project_mode = blj_shell_platform::power::current_project_mode();
+                toggle(self, What::Quick(Quick::Project));
+            }
+            Key::ToggleLock(kind) => {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL, VK_NUMLOCK, VK_SCROLL};
+                let (vk, on_lbl, off_lbl) = match kind {
+                    blj_shell_platform::keys::LockKind::Caps => (VK_CAPITAL.0 as i32, tr("Caps Lock on"), tr("Caps Lock off")),
+                    blj_shell_platform::keys::LockKind::Num => (VK_NUMLOCK.0 as i32, tr("Num Lock on"), tr("Num Lock off")),
+                    blj_shell_platform::keys::LockKind::Scroll => (VK_SCROLL.0 as i32, tr("Scroll Lock on"), tr("Scroll Lock off")),
+                };
+                // Key down happens before Windows flips the toggle bit on some hooks, or after;
+                // reading after a short yield/toggle gives the new state cleanly.
+                let on = unsafe { GetKeyState(vk) & 1 != 0 };
+                self.show_osd(crate::ui::g::KEYBOARD, if on { on_lbl } else { off_lbl }, None);
+            }
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);

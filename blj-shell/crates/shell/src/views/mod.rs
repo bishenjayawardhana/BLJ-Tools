@@ -58,6 +58,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(Quick::Share) => tr("Quick Share").into(),
+        What::Quick(Quick::Project) => tr("Project").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),

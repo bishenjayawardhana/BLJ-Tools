@@ -176,6 +176,7 @@ pub struct App {
     pub turned: i32,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    pub sound_ready: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -271,6 +272,7 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        power::watch_system_osd(link.post(Msg::SystemOsd));
         let mut a = App {
             gfx,
             st,
@@ -296,6 +298,7 @@ impl App {
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            sound_ready: false,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -508,7 +511,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.osd.as_ref().map(|o| o.until), self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -935,8 +938,20 @@ impl App {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
+                    let mic_changed = self.sound_ready && st.sound.mic_muted != s.mic_muted;
+                    let mic_muted = s.mic_muted;
                     st.sound = s;
+                    self.sound_ready = true;
                     self.dirty |= topic::SOUND;
+                    if mic_changed {
+                        self.show_osd(
+                            if mic_muted { crate::ui::g::MIC_OFF } else { crate::ui::g::MIC },
+                            if mic_muted { tr("Mic muted") } else { tr("Mic unmuted") },
+                            None,
+                        );
+                    }
+                } else {
+                    self.sound_ready = true;
                 }
             }
             Msg::Net(n) => {
@@ -949,6 +964,31 @@ impl App {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     st.screens = v;
                     self.dirty |= topic::SOUND;
+                }
+            }
+            Msg::SystemOsd(ev) => {
+                match ev {
+                    power::SystemOsdEvent::Brightness(v) => {
+                        let dragging = matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..));
+                        if !dragging {
+                            let _ = self.to.light.send(power::Cmd::Refresh);
+                            self.show_osd(crate::ui::g::SUN, String::new(), Some(v));
+                        }
+                    }
+                    power::SystemOsdEvent::Airplane(on) => {
+                        self.show_osd(
+                            crate::ui::g::AIRPLANE,
+                            if on { tr("Airplane mode on") } else { tr("Airplane mode off") },
+                            None,
+                        );
+                    }
+                    power::SystemOsdEvent::Touchpad(on) => {
+                        self.show_osd(
+                            crate::ui::g::TOUCHPAD,
+                            if on { tr("Touchpad on") } else { tr("Touchpad off") },
+                            None,
+                        );
+                    }
                 }
             }
             Msg::InUse(v) => {
@@ -1480,7 +1520,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || st.osd.as_ref().is_some_and(|o| o.until > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {

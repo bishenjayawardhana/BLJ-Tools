@@ -446,6 +446,14 @@ impl App {
                 }
             }
             Act::Share(act) => self.share_act(act, at.monitor),
+            Act::Project(mode) => {
+                self.expect();
+                self.close(false);
+                if blj_shell_platform::power::set_project_mode(mode) {
+                    self.st.project_mode = mode;
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

@@ -30,6 +30,7 @@ pub struct Session {
 pub struct Sound {
     pub volume: f32,
     pub muted: bool,
+    pub mic_muted: bool,
     /// Id of the output in use; empty when there is none.
     pub device: String,
     pub devices: Vec<Device>,
@@ -157,6 +158,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let on_device: IMMNotificationClient = Listener(own.clone()).into();
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
+        let mut mic_open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
         let mut next = Cmd::Refresh;
@@ -173,6 +175,19 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
                         let _ = v.RegisterControlChangeNotify(&on_volume);
                         open = Some((d, v, id.clone()));
+                    }
+                }
+            }
+            let mic_cur = e.GetDefaultAudioEndpoint(eCapture, eCommunications).ok().or_else(|| e.GetDefaultAudioEndpoint(eCapture, eConsole).ok());
+            let mic_id = mic_cur.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
+            if mic_open.as_ref().map_or("", |o| o.2.as_str()) != mic_id {
+                if let Some(o) = mic_open.take() {
+                    let _ = o.1.UnregisterControlChangeNotify(&on_volume);
+                }
+                if let Some(d) = mic_cur {
+                    if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                        let _ = v.RegisterControlChangeNotify(&on_volume);
+                        mic_open = Some((d, v, mic_id));
                     }
                 }
             }
@@ -219,6 +234,9 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 _ => {}
             }
             let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            if let Some((_, mv, _)) = &mic_open {
+                now.mic_muted = mv.GetMute().is_ok_and(|m| m.as_bool());
+            }
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
@@ -251,6 +269,9 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
             }
+        }
+        if let Some(o) = mic_open {
+            let _ = o.1.UnregisterControlChangeNotify(&on_volume);
         }
         let _ = e.UnregisterEndpointNotificationCallback(&on_device);
     });

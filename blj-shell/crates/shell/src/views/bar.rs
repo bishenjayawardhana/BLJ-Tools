@@ -752,6 +752,27 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
+        Pill::Osd => {
+            if let Some(o) = &st.osd {
+                f.gap(16.0);
+                f.icon(o.icon, 16.0, c.text);
+                f.gap(12.0);
+                if let Some(v) = o.value {
+                    let v = v.clamp(0.0, 1.0);
+                    f.add(130.0, |ui, r| {
+                        let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+                        ui.p.fill(b, 3.0, c.track);
+                        ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+                    });
+                    f.gap(12.0);
+                    f.sized(&percent(v), "100%", 13.0, 600, c.text);
+                } else {
+                    let w = f.sh.measure(&o.label, 13.0, 600, None).0.min(180.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&o.label, r, 13.0, 600, c.text));
+                }
+                f.gap(16.0);
+            }
+        }
         Pill::Next(i) => {
             let e = &st.events[i];
             let min = (e.start - st.now + 59) / 60;

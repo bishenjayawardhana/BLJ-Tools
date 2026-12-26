@@ -62,6 +62,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Project => PAD * 2.0 + 48.0 + 4.0 * 48.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -90,7 +91,37 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         }
         Quick::Power => power(ui, a),
         Quick::Share => super::share::draw(ui),
+        Quick::Project => project(ui, a),
     }
+}
+
+fn project(ui: &mut Ui, mut a: Rect) {
+    use blj_shell_platform::power::ProjectMode;
+    head(ui, &mut a, tr("Project"), None);
+    let current = ui.st.project_mode;
+    for (mode, icon, label) in [
+        (ProjectMode::Internal, g::SCREEN, tr("PC screen only")),
+        (ProjectMode::Clone, g::PROJECT, tr("Duplicate")),
+        (ProjectMode::Extend, g::CAST, tr("Extend")),
+        (ProjectMode::External, g::SCREEN, tr("Second screen only")),
+    ] {
+        let mut r = a.cut_top(44.0);
+        a.cut_top(4.0);
+        let active = current == mode;
+        if active {
+            ui.p.fill(r, 12.0, ui.c.track);
+        }
+        ui.spot(r, label, 12.0, Act::Project(mode));
+        ui.p.icon(icon, r.cut_left(38.0), 16.0, if active { ui.c.accent } else { ui.c.text });
+        if active {
+            ui.p.icon(g::CHECK, r.cut_right(32.0), 13.0, ui.c.accent);
+        }
+        ui.text(label, r, 13.0, if active { 600 } else { 400 }, ui.c.text);
+    }
+    a.cut_top(4.0);
+    let r = a.cut_top(38.0);
+    ui.spot(r, tr("More display settings"), 12.0, Act::Url("ms-settings:display".into()));
+    ui.text(tr("More display settings"), r.inset(12.0, 0.0), 12.5, 400, ui.c.dim);
 }
 
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
