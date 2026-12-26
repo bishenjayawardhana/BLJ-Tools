@@ -277,6 +277,33 @@ impl App {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
+            Act::CalDate(d) => {
+                self.st.cal_date = d;
+                self.st.cal_month = blj_shell_core::date::Date::new(d.y, d.m, 1);
+                self.dirty |= topic::AGENDA | topic::VIEW;
+            }
+            Act::CalMonth(delta) => {
+                self.st.cal_month = self.st.cal_month.add_months(delta);
+                self.dirty |= topic::AGENDA | topic::VIEW;
+            }
+            Act::ToggleCalTasks => {
+                self.st.cal_tasks_open ^= true;
+                self.dirty |= topic::AGENDA | topic::VIEW;
+            }
+            Act::MinimizeSettings => {
+                if matches!(self.panel(), Some(What::Settings(_))) {
+                    self.commit_field();
+                    self.set_field(None);
+                    self.shown.panel = None;
+                    self.focus = None;
+                    self.soft = false;
+                    self.dirty |= topic::VIEW;
+                    self.aside();
+                }
+                if self.settings_anchor != 0 {
+                    crate::win::set_anchor_minimized(self.settings_anchor, true);
+                }
+            }
             Act::EventDelete(i) => {
                 if i < self.st.own.len() {
                     self.st.own.remove(i);
@@ -483,6 +510,18 @@ impl App {
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize, icon: Rect) {
         let w = self.windows_of(id, monitor);
+        if self.settings_anchor != 0 && w.contains(&self.settings_anchor) {
+            if matches!(self.panel(), Some(What::Settings(_))) {
+                self.act(
+                    Act::MinimizeSettings,
+                    At { monitor, slot: Slot::Bar(blj_shell_core::config::Island::Apps), from: icon, x: icon.cx(), y: icon.cy() },
+                );
+            } else {
+                crate::win::set_anchor_minimized(self.settings_anchor, false);
+                self.open(What::Settings(self.last_settings_page), Some(monitor), None);
+            }
+            return;
+        }
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {

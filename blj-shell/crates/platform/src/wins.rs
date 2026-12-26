@@ -1060,7 +1060,8 @@ pub fn is_maximized_on(h: isize, mon_id: isize) -> bool {
 }
 
 /// Expands a maximized window to cover the full monitor bounds (`mon.x..mon.x+mon.w`, `mon.y..mon.y+mon.h`)
-/// when `Hide::Covered` hides the bar, eliminating the work-area gap without clearing `WS_MAXIMIZE`.
+/// when `Hide::Covered` hides the bar, accounting for invisible DWM frame overhang and using `SWP_NOSENDCHANGING`
+/// so `DefWindowProc` does not clamp a `WS_MAXIMIZE` window back to `rcWork`.
 pub fn expand_maximized_to_monitor(h: isize, mon: &crate::util::Monitor) {
     if !is_maximized_on(h, mon.id) {
         return;
@@ -1071,21 +1072,34 @@ pub fn expand_maximized_to_monitor(h: isize, mon: &crate::util::Monitor) {
         if GetWindowRect(w, &mut r).is_err() {
             return;
         }
+        let mut frame = r;
+        let _ = DwmGetWindowAttribute(
+            w,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut frame as *mut _ as _,
+            size_of::<RECT>() as u32,
+        );
+        let pad_left = (frame.left - r.left).max(0);
+        let pad_top = (frame.top - r.top).max(0);
+        let pad_right = (r.right - frame.right).max(0);
+        let pad_bottom = (r.bottom - frame.bottom).max(0);
+        let mon_right = mon.x + mon.w;
         let mon_bottom = mon.y + mon.h;
-        if r.top <= mon.y && r.bottom >= mon_bottom {
+        if frame.top <= mon.y && frame.bottom >= mon_bottom && frame.left <= mon.x && frame.right >= mon_right {
             return;
         }
-        let new_y = r.top.min(mon.y);
-        let new_bottom = r.bottom.max(mon_bottom);
-        let new_h = (new_bottom - new_y).max(mon.h);
+        let target_x = mon.x - pad_left;
+        let target_y = mon.y - pad_top;
+        let target_w = (mon_right + pad_right) - target_x;
+        let target_h = (mon_bottom + pad_bottom) - target_y;
         let _ = SetWindowPos(
             w,
             None,
-            r.left,
-            new_y,
-            r.right - r.left,
-            new_h,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            target_x,
+            target_y,
+            target_w,
+            target_h,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_ASYNCWINDOWPOS,
         );
     }
 }
@@ -1344,7 +1358,15 @@ pub fn watch(post: Post<Change>) {
             }
             EVENT_SYSTEM_MINIMIZESTART => {
                 let wh = id(h);
-                if genie_enabled() && !was_recent_genie_min(wh) {
+                let mut from_titlebar = false;
+                unsafe {
+                    let mut pt = POINT::default();
+                    let mut r = RECT::default();
+                    if GetCursorPos(&mut pt).is_ok() && GetWindowRect(h, &mut r).is_ok() {
+                        from_titlebar = pt.x >= r.left && pt.x <= r.right && pt.y >= r.top - 8 && pt.y <= r.top + 64;
+                    }
+                }
+                if genie_enabled() && from_titlebar && !was_recent_genie_min(wh) {
                     Change::Minimized(wh)
                 } else {
                     Change::List

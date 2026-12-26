@@ -20,6 +20,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
+        What::Calendar => (
+            380.0,
+            if st.cal_tasks_open { 470.0f32.min(max) } else { 276.0 },
+        ),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -57,6 +61,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
+        What::Calendar => return calendar(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
@@ -540,6 +545,10 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Calendar {
+        calendar_body(ui, a);
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -561,6 +570,133 @@ pub fn body(ui: &mut Ui, w: &What) {
             let name = blj_shell_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
         }
+    }
+}
+
+fn calendar(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let today = Date::of(st.now);
+    let m0 = Date::new(st.cal_month.y, st.cal_month.m, 1);
+    let month_name = format!("{} {}", blj_shell_core::i18n::month(m0.m), m0.y);
+    let mut head = a.cut_top(28.0);
+    ui.icon_button(head.cut_right(28.0).center(26.0, 26.0), g::RIGHT, tr("Next"), Act::CalMonth(1));
+    ui.icon_button(head.cut_right(28.0).center(26.0, 26.0), g::LEFT, tr("Previous"), Act::CalMonth(-1));
+    ui.text(&capital(&month_name), head, 15.0, 600, c.text);
+    a.cut_top(6.0);
+
+    // Weekday headers
+    let mon_first = st.cfg.general.week_starts_monday;
+    let w_row = a.cut_top(20.0);
+    let col_w = w_row.w / 7.0;
+    for col in 0..7usize {
+        let wd = if mon_first { col } else { (col + 6) % 7 };
+        ui.center(weekday_short(wd), rect(w_row.x + col as f32 * col_w, w_row.y, col_w, 20.0), 11.0, 600, c.faint);
+    }
+
+    // 6-row month grid
+    let first_col = if mon_first { m0.weekday() } else { (m0.weekday() + 1) % 7 };
+    let grid_start = m0.add(-(first_col as i64));
+    for row in 0..6 {
+        let r_row = a.cut_top(28.0);
+        for col in 0..7 {
+            let d = grid_start.add((row * 7 + col) as i64);
+            let cell = rect(r_row.x + col as f32 * col_w, r_row.y, col_w, 28.0).center(26.0, 26.0);
+            let in_month = d.m == m0.m;
+            let is_sel = d == st.cal_date;
+            let is_today = d == today;
+            if is_sel {
+                ui.p.circle(cell.cx(), cell.cy(), 12.5, c.accent);
+            } else if is_today {
+                ui.p.ring(cell.cx(), cell.cy(), 12.0, 1.4, 1.0, c.accent, c.accent);
+            }
+            let day_start = d.at(0);
+            let day_end = d.at(24 * 60);
+            let has_evt = st.events.iter().any(|e| e.end > day_start && e.start < day_end);
+            if has_evt && !is_sel {
+                ui.p.circle(cell.cx(), cell.bottom() - 2.5, 2.0, c.accent);
+            }
+            let col_txt = if is_sel {
+                c.on_accent
+            } else if in_month {
+                c.text
+            } else {
+                c.faint
+            };
+            ui.center(&d.d.to_string(), cell, 12.0, if is_sel || is_today { 600 } else { 400 }, col_txt);
+            ui.spot(cell, &d.key(), 12.0, Act::CalDate(d)).role = Role::Radio(is_sel);
+        }
+    }
+
+    a.cut_top(8.0);
+    ui.p.fill(a.cut_top(1.0), 0.0, c.line);
+    a.cut_top(8.0);
+
+    // Expandable Tasks & Schedule header
+    let mut hdr = a.cut_top(26.0);
+    let chevron = if st.cal_tasks_open { g::DOWN } else { g::RIGHT };
+    ui.p.icon(chevron, hdr.cut_right(22.0), 12.0, c.dim);
+    let sel_label = if st.cal_date == today {
+        "Tasks & Schedule · Today".to_string()
+    } else {
+        format!("Tasks & Schedule · {}", blj_shell_core::i18n::long_date(st.cal_date))
+    };
+    ui.text(&sel_label, hdr, 13.0, 600, c.text);
+    ui.spot(rect(hdr.x, hdr.y, hdr.w + 22.0, hdr.h), "Toggle tasks", 8.0, Act::ToggleCalTasks);
+
+    if st.cal_tasks_open && a.h > 40.0 {
+        a.cut_top(6.0);
+        let add_r = a.cut_top(30.0);
+        ui.field(add_r, Field::Todo, "Add a task…", Some(g::ADD), 12.5);
+        a.cut_top(6.0);
+        let day_start = st.cal_date.at(0);
+        let day_end = st.cal_date.at(24 * 60);
+        let ev_count = st.events.iter().filter(|e| e.end > day_start && e.start < day_end).count();
+        let body_h = (ev_count as f32 * 36.0 + st.todos.len() as f32 * 32.0 + 16.0).max(40.0);
+        ui.out.body = Some((a, body_h));
+    }
+}
+
+fn calendar_body(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let day_start = st.cal_date.at(0);
+    let day_end = st.cal_date.at(24 * 60);
+    let day_events: Vec<_> = st
+        .events
+        .iter()
+        .filter(|e| e.end > day_start && e.start < day_end)
+        .collect();
+    for ev in &day_events {
+        let mut r = a.cut_top(34.0);
+        ui.p.fill(rect(r.x, r.y + 1.0, r.w, r.h - 2.0), 8.0, c.card);
+        r = r.inset(10.0, 0.0);
+        let when = if ev.all_day {
+            "All day".to_string()
+        } else {
+            st.clock(blj_shell_core::date::minutes(ev.start))
+        };
+        let ww = ui.p.measure(&when, 11.5, 600) + 8.0;
+        ui.right(&when, r.cut_right(ww), 11.5, 600, c.accent);
+        ui.text(&ev.title, r, 12.5, 500, c.text);
+    }
+    for (i, t) in st.todos.iter().enumerate() {
+        let mut r = a.cut_top(32.0);
+        let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
+        let s = ui.spot(hit, &t.text, 8.0, Act::TodoDone(i));
+        s.role = Role::Toggle(t.done);
+        r.cut_left(4.0);
+        let b = r.cut_left(18.0).center(16.0, 16.0);
+        if t.done {
+            ui.p.fill(b, 5.0, c.accent);
+            ui.p.icon(g::CHECK, b, 10.0, c.on_accent);
+        } else {
+            ui.p.stroke(b, 5.0, 1.5, c.faint);
+        }
+        r.cut_left(8.0);
+        ui.icon_button(r.cut_right(26.0).center(24.0, 24.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
+        ui.text(&t.text, r, 12.5, 400, if t.done { c.faint } else { c.text });
+    }
+    if day_events.is_empty() && st.todos.is_empty() {
+        ui.text("No events or tasks for this day", a.cut_top(26.0), 12.0, 400, c.faint);
     }
 }
 

@@ -22,10 +22,21 @@ pub struct ToolboxState {
     pub double_click_desktop_hide: bool,
 }
 
+fn normalize_suffix(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix("BLJ").or_else(|| s.strip_prefix("blj")) {
+        s = rest.trim_start();
+        if let Some(after_dash) = s.strip_prefix('-').or_else(|| s.strip_prefix('·')) {
+            s = after_dash.trim_start();
+        }
+    }
+    s.to_string()
+}
+
 impl Default for ToolboxState {
     fn default() -> Self {
         Self {
-            app_brand_name: "BLJ Tools".into(),
+            app_brand_name: "Tools".into(),
             cursive_brand_monogram: true,
             clock_widget_enabled: false,
             clock_widget_style: 0,
@@ -56,9 +67,7 @@ impl ToolboxState {
             return s;
         };
         if let Some(v) = map.get("app_brand_name").and_then(|v| v.as_str()) {
-            if !v.trim().is_empty() {
-                s.app_brand_name = v.to_string();
-            }
+            s.app_brand_name = normalize_suffix(v);
         }
         if let Some(v) = map.get("cursive_brand_monogram").and_then(|v| v.as_bool()) {
             s.cursive_brand_monogram = v;
@@ -104,12 +113,8 @@ impl ToolboxState {
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_else(Map::new);
 
-        let brand = if self.app_brand_name.trim().is_empty() {
-            "BLJ Tools".to_string()
-        } else {
-            self.app_brand_name.trim().to_string()
-        };
-        map.insert("app_brand_name".into(), Value::String(brand));
+        let suffix = normalize_suffix(&self.app_brand_name);
+        map.insert("app_brand_name".into(), Value::String(suffix));
         map.insert("cursive_brand_monogram".into(), Value::Bool(self.cursive_brand_monogram));
         map.insert("clock_widget_enabled".into(), Value::Bool(self.clock_widget_enabled));
         map.insert("clock_widget_style".into(), Value::Number(self.clock_widget_style.into()));
@@ -134,38 +139,21 @@ impl ToolboxState {
         }
     }
 
-    pub fn display_brand(&self) -> &str {
-        let t = self.app_brand_name.trim();
-        if t.is_empty() {
-            blj_shell_core::APP
+    pub fn brand_suffix(&self) -> String {
+        normalize_suffix(&self.app_brand_name)
+    }
+
+    pub fn display_brand(&self) -> String {
+        let suffix = self.brand_suffix();
+        if suffix.is_empty() {
+            "BLJ".into()
         } else {
-            t
+            format!("BLJ - {suffix}")
         }
     }
 
     pub fn initials(&self) -> String {
-        let base = self.display_brand();
-        let mut parts = base.split_whitespace();
-        if let Some(first) = parts.next() {
-            let rest: Vec<&str> = parts.collect();
-            if !rest.is_empty()
-                && (2..=4).contains(&first.chars().count())
-                && first.chars().all(|c| c.is_ascii_uppercase())
-            {
-                return first.to_string();
-            }
-        }
-        let initials: String = base
-            .split_whitespace()
-            .filter_map(|w| w.chars().next())
-            .take(3)
-            .map(|c| c.to_ascii_uppercase())
-            .collect();
-        if initials.is_empty() {
-            "BLJ".into()
-        } else {
-            initials
-        }
+        "BLJ".into()
     }
 }
 

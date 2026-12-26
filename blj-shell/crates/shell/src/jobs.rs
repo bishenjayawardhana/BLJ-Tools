@@ -350,11 +350,17 @@ fn parse_ip_town(json: &str) -> Option<Town> {
     })
 }
 
-/// Auto-detects the user's approximate city via IP geolocation (Open-Meteo weather coordinates).
+/// Auto-detects the user's location via Windows Geolocation API (event-driven, 3km threshold),
+/// falling back once to IP geolocation if Windows Location permission is disabled.
 pub fn detect_town(link: &Link) {
     let link = link.clone();
     thread("detect-town", move || {
-        let town = os::web::get("https://ipwho.is/")
+        let geo_town = detect_via_windows_geolocator(&link);
+        if geo_town.is_some() {
+            link.send(Msg::DetectedTown(geo_town));
+            return;
+        }
+        let ip_town = os::web::get("https://ipwho.is/")
             .ok()
             .and_then(|j| parse_ip_town(&j))
             .or_else(|| {
@@ -362,11 +368,96 @@ pub fn detect_town(link: &Link) {
                     .ok()
                     .and_then(|j| parse_ip_town(&j))
             });
-        link.send(Msg::DetectedTown(town));
+        link.send(Msg::DetectedTown(ip_town));
     });
 }
-/// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
-pub fn calendars(link: &Link, urls: Vec<String>) {
+
+fn reverse_geocode_coords(lat: f64, lon: f64) -> Option<Town> {
+    let url = format!(
+        "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude={lat:.4}&longitude={lon:.4}&localityLanguage=en"
+    );
+    let json = os::web::get(&url).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&json).ok()?;
+    let city = v
+        .get("city")
+        .or_else(|| v.get("locality"))
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())?;
+    let region = v
+        .get("principalSubdivision")
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let country = v
+        .get("countryName")
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let region_str = match (region, country) {
+        (Some(r), Some(c)) if r != c => format!("{r}, {c}"),
+        (Some(r), _) => r,
+        (None, Some(c)) => c,
+        (None, None) => String::new(),
+    };
+    Some(Town {
+        name: city.to_string(),
+        region: region_str,
+        lat,
+        lon,
+    })
+}
+
+fn detect_via_windows_geolocator(link: &Link) -> Option<Town> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator, PositionChangedEventArgs};
+    use windows::Foundation::TypedEventHandler;
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+    }
+    let status = Geolocator::RequestAccessAsync().ok()?.join().ok()?;
+    if status != GeolocationAccessStatus::Allowed {
+        return None;
+    }
+    let locator = Geolocator::new().ok()?;
+    let _ = locator.SetMovementThreshold(3000.0);
+
+    if !WATCHING.swap(true, Ordering::SeqCst) {
+        let watch_link = link.clone();
+        let handler = TypedEventHandler::<Geolocator, PositionChangedEventArgs>::new(move |_, args| {
+            if let Some(args) = args.as_ref() {
+                if let Ok(pos) = args.Position() {
+                    if let Ok(coord) = pos.Coordinate() {
+                        if let Ok(pt) = coord.Point() {
+                            if let Ok(p) = pt.Position() {
+                                let l = watch_link.clone();
+                                let (lat, lon) = (p.Latitude, p.Longitude);
+                                thread("geo-rev", move || {
+                                    if let Some(town) = reverse_geocode_coords(lat, lon) {
+                                        l.send(Msg::DetectedTown(Some(town)));
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
+        if locator.PositionChanged(&handler).is_ok() {
+            std::mem::forget(locator.clone());
+        }
+    }
+
+    let pos = locator.GetGeopositionAsync().ok()?.join().ok()?;
+    let p = pos.Coordinate().ok()?.Point().ok()?.Position().ok()?;
+    reverse_geocode_coords(p.Latitude, p.Longitude)
+}
+
+/// Calendars from last year to next year; includes synced Windows / Samsung Calendar appointments when enabled.
+pub fn calendars(link: &Link, urls: Vec<String>, windows_cal: bool) {
     let link = link.clone();
     thread("calendars", move || {
         let today = Date::of(os::util::local_now());
@@ -384,9 +475,69 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
             };
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
         }
+        if windows_cal {
+            all.extend(read_windows_appointments());
+        }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(all));
     });
+}
+
+fn read_windows_appointments() -> Vec<ics::Event> {
+    use windows::ApplicationModel::Appointments::{AppointmentManager, AppointmentStoreAccessType};
+    use windows::Foundation::{DateTime, TimeSpan};
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+    }
+    let Ok(op) = AppointmentManager::RequestStoreAsync(AppointmentStoreAccessType::AllCalendarsReadOnly) else {
+        return vec![];
+    };
+    let Ok(store) = op.join() else {
+        return vec![];
+    };
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    const WINRT_EPOCH_DIFF: i64 = 11_644_473_600;
+    let start_unix = now_unix - 7 * 86_400;
+    let start = DateTime {
+        UniversalTime: (start_unix + WINRT_EPOCH_DIFF) * 10_000_000,
+    };
+    let span = TimeSpan {
+        Duration: 90 * 86_400 * 10_000_000,
+    };
+    let Ok(find_op) = store.FindAppointmentsAsync(start, span) else {
+        return vec![];
+    };
+    let Ok(list) = find_op.join() else {
+        return vec![];
+    };
+    let mut out = vec![];
+    let count = list.Size().unwrap_or(0);
+    for i in 0..count {
+        let Ok(appt) = list.GetAt(i) else { continue };
+        let title = appt.Subject().map(|s| s.to_string_lossy()).unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let place = appt.Location().map(|s| s.to_string_lossy()).unwrap_or_default();
+        let all_day = appt.AllDay().unwrap_or(false);
+        let Ok(st_dt) = appt.StartTime() else { continue };
+        let dur_secs = appt.Duration().map(|d| d.Duration / 10_000_000).unwrap_or(3600);
+        let utc_start = (st_dt.UniversalTime / 10_000_000) - WINRT_EPOCH_DIFF;
+        let local_start = to_local(utc_start);
+        out.push(ics::Event {
+            title,
+            place,
+            start: local_start,
+            end: local_start + dur_secs.max(60),
+            all_day,
+        });
+    }
+    out
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))

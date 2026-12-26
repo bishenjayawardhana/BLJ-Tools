@@ -60,6 +60,7 @@ pub enum Ev {
 pub enum Call {
     Show = 1,
     Quit = 2,
+    CloseSettings = 3,
 }
 
 thread_local! {
@@ -223,11 +224,75 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 
 pub const CLASS: PCWSTR = w!("BLJGlassShell");
 const HOST: PCWSTR = w!("BLJGlassShellHost");
+const ANCHOR: PCWSTR = w!("BLJSettingsAnchor");
+
+unsafe extern "system" fn anchor_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_ACTIVATE if (w.0 & 0xffff) != WA_INACTIVE as usize => push(Ev::Call(Call::Show)),
+            WM_SYSCOMMAND if (w.0 & 0xfff0) == SC_RESTORE as usize => push(Ev::Call(Call::Show)),
+            WM_CLOSE => {
+                push(Ev::Call(Call::CloseSettings));
+                return LRESULT(0);
+            }
+            _ => return DefWindowProcW(h, m, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+pub fn create_settings_anchor(title: &str) -> isize {
+    unsafe {
+        let Ok(hi) = GetModuleHandleW(None) else { return 0 };
+        let Ok(h) = CreateWindowExW(
+            WS_EX_APPWINDOW | WS_EX_LAYERED,
+            ANCHOR,
+            &HSTRING::from(title),
+            WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+            -32000,
+            -32000,
+            1,
+            1,
+            None,
+            None,
+            Some(hi.into()),
+            None,
+        ) else {
+            return 0;
+        };
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        id(h)
+    }
+}
+
+pub fn set_anchor_minimized(h: isize, min: bool) {
+    if h == 0 {
+        return;
+    }
+    unsafe {
+        let _ = ShowWindow(hwnd(h), if min { SW_MINIMIZE } else { SW_RESTORE });
+    }
+}
+
+pub fn destroy_anchor(h: isize) {
+    if h != 0 {
+        destroy(h);
+    }
+}
 
 pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
+        let wc_anchor = WNDCLASSW {
+            lpfnWndProc: Some(anchor_proc),
+            hInstance: hi.into(),
+            hIcon: LoadIconW(Some(hi.into()), PCWSTR(1 as _)).unwrap_or_default(),
+            lpszClassName: ANCHOR,
+            ..Default::default()
+        };
+        RegisterClassW(&wc_anchor);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             if RegisterClassW(&wc) == 0 {

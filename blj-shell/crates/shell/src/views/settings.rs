@@ -41,15 +41,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     if ui.st.toolbox.cursive_brand_monogram {
-        let init = ui.st.toolbox.initials();
-        let iw = (init.len() as f32 * 14.0).clamp(24.0, 48.0);
-        ui.cursive(&init, top.cut_left(iw), 20.0, c.accent);
-        top.cut_left(4.0);
-        let rest = ui.st.toolbox.display_brand();
-        let label = rest.strip_prefix(&init).map(str::trim_start).filter(|s| !s.is_empty()).unwrap_or(rest);
-        ui.text(label, top, 14.0, 600, c.text);
+        let suffix = ui.st.toolbox.brand_suffix();
+        // Give Great Vibes generous horizontal bounds so the right swash of 'J' never clips.
+        ui.cursive("BLJ ", top.cut_left(48.0), 21.0, c.accent);
+        if !suffix.is_empty() {
+            ui.text(&format!("- {suffix}"), top, 14.0, 600, c.text);
+        }
     } else {
-        ui.text(ui.st.toolbox.display_brand(), top, 15.0, 600, c.text);
+        ui.text(&ui.st.toolbox.display_brand(), top, 15.0, 600, c.text);
     }
     nav.cut_top(6.0);
     for x in Page::ALL {
@@ -72,6 +71,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), '\u{E921}', "Minimize", Act::MinimizeSettings);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -222,11 +222,10 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
             l.section("Branding");
-            l.field("Software name", "Shown in the sidebar header and monogram", Field::BrandName, "BLJ Tools");
-            let initials = st.toolbox.initials();
+            l.field("Software name suffix", "Permanent prefix: BLJ - <your name>", Field::BrandName, "Tools");
             l.toolbox_toggle(
-                "Cursive monogram",
-                &format!("Initials: {initials}"),
+                "Cursive BLJ monogram",
+                "Renders the permanent BLJ prefix in Great Vibes cursive",
                 st.toolbox.cursive_brand_monogram,
                 |t| t.cursive_brand_monogram ^= true,
             );
@@ -281,13 +280,13 @@ fn rows(l: &mut List, p: Page) {
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the edge of the screen to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
+                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, "Smart" => Hide::Covered, tr("Always") => Hide::Always),
             );
             match cfg.bar.hide {
                 Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
                 Hide::Covered => {
-                    l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
-                    l.note(tr("The bar reserves space for windows and hides only when an app goes full screen."));
+                    l.toggle(tr("Keep space for the bar"), "Desktop icons and floating windows stay below the bar", cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+                    l.note("Smart Hide keeps desktop icons and floating windows clear of the bar, and hides the bar when a window is maximized or full screen.");
                 }
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
@@ -473,6 +472,12 @@ fn rows(l: &mut List, p: Page) {
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
             l.section(tr("Calendars"));
+            l.toggle(
+                "Sync Windows / Samsung Calendar",
+                "Reads appointments synced to Windows Calendar & Samsung Calendar",
+                cfg.feeds.windows_calendar,
+                |c| c.feeds.windows_calendar ^= true,
+            );
             for (i, u) in cfg.feeds.calendars.iter().enumerate() {
                 l.button(
                     &short_url(u),

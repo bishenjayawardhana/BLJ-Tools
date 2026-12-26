@@ -316,6 +316,7 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    pub windows_calendar: bool,
     pub clipboard: bool,
 }
 
@@ -432,7 +433,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], windows_calendar: true, clipboard: true }
     }
 }
 

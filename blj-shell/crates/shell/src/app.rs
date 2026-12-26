@@ -178,6 +178,8 @@ pub struct App {
     pub turned: i32,
     pub hwheel_acc: i32,
     pub hwheel_at: Option<Instant>,
+    pub settings_anchor: isize,
+    pub last_settings_page: Page,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub sound_ready: bool,
@@ -303,6 +305,8 @@ impl App {
             turned: 0,
             hwheel_acc: 0,
             hwheel_at: None,
+            settings_anchor: 0,
+            last_settings_page: Page::General,
             grab: crate::input::Grab::None,
             focus_tray: false,
             sound_ready: false,
@@ -659,8 +663,9 @@ impl App {
             }
             Tick::Calendars => {
                 let urls = self.st.cfg.feeds.calendars.clone();
-                if !urls.is_empty() {
-                    jobs::calendars(&self.link, urls);
+                let win_cal = self.st.cfg.feeds.windows_calendar;
+                if !urls.is_empty() || win_cal {
+                    jobs::calendars(&self.link, urls, win_cal);
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
@@ -744,8 +749,8 @@ impl App {
                     self.tray_foreground(false);
                     return;
                 }
-                // Clicking anywhere else closes what is open.
-                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+                // Clicking anywhere else closes what is open, except real-window Settings.
+                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_) | What::Settings(_))) {
                     self.close(false);
                 } else if !on {
                     self.close_menu();
@@ -802,7 +807,18 @@ impl App {
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
-            Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Call(Call::Show) => {
+                win::set_anchor_minimized(self.settings_anchor, false);
+                self.open(What::Settings(self.last_settings_page), None, None);
+            }
+            Ev::Call(Call::CloseSettings) => {
+                if matches!(self.panel(), Some(What::Settings(_))) {
+                    self.close(false);
+                } else if self.settings_anchor != 0 {
+                    win::destroy_anchor(self.settings_anchor);
+                    self.settings_anchor = 0;
+                }
+            }
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1678,7 +1694,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
             What::Start => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1780,12 +1796,19 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
-            What::Settings(_) => {
+            What::Settings(p) => {
+                self.last_settings_page = *p;
                 self.st.toolbox = crate::toolbox::ToolboxState::load();
+                if self.settings_anchor == 0 {
+                    self.settings_anchor = win::create_settings_anchor(&self.st.toolbox.display_brand());
+                } else {
+                    win::set_anchor_minimized(self.settings_anchor, false);
+                }
                 let c = &self.st.cfg;
+                let suffix = self.st.toolbox.brand_suffix();
                 for (f, t) in [
                     (Field::Name, &c.general.name),
-                    (Field::BrandName, &self.st.toolbox.app_brand_name),
+                    (Field::BrandName, &suffix),
                     (Field::Font, &c.look.font),
                     (Field::Github, &c.feeds.github),
                 ] {
@@ -1808,6 +1831,10 @@ impl App {
         self.forget_password();
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
+        }
+        if matches!(p.what, What::Settings(_)) && self.settings_anchor != 0 {
+            win::destroy_anchor(self.settings_anchor);
+            self.settings_anchor = 0;
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
@@ -2206,7 +2233,7 @@ impl App {
             self.st.towns.clear();
             self.later(Tick::Weather, 0);
         }
-        if was.feeds.calendars != now.feeds.calendars {
+        if was.feeds.calendars != now.feeds.calendars || was.feeds.windows_calendar != now.feeds.windows_calendar {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
         }

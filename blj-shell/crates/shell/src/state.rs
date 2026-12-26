@@ -37,6 +37,7 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    Calendar,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -226,6 +227,10 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    CalDate(Date),
+    CalMonth(i32),
+    ToggleCalTasks,
+    MinimizeSettings,
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -667,6 +672,9 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub weather_auto_tried: bool,
+    pub cal_date: Date,
+    pub cal_month: Date,
+    pub cal_tasks_open: bool,
     pub toolbox: crate::toolbox::ToolboxState,
     pub autostart: bool,
 }
@@ -764,6 +772,9 @@ impl State {
             main: 0,
             claude_ready: false,
             weather_auto_tried: false,
+            cal_date: Date::of(now),
+            cal_month: Date::new(Date::of(now).y, Date::of(now).m, 1),
+            cal_tasks_open: true,
             toolbox: crate::toolbox::ToolboxState::load(),
             autostart: false,
         }
