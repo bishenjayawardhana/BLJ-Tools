@@ -624,11 +624,30 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
+            f.add(0.0, |ui, _| {
+                let full_pill = ui.p.area();
+                let envelope = ui.st.wave.envelope();
+                if ui.st.look.animations && envelope > 0.001 {
+                    let wx0 = (full_pill.x + 36.0).min(full_pill.right() - 16.0);
+                    let wx1 = (full_pill.right() - 16.0).max(wx0 + 1.0);
+                    let y_base = full_pill.bottom();
+                    let colors = ui.st.wave.colors();
+                    let bands = ui.st.wave.bands();
+                    let phases = ui.st.wave.phases();
+                    for layer in 0..3 {
+                        let mut pts = super::home::sample_wave_layer(wx0, wx1 - wx0, wx1, layer, bands[layer], phases[layer], envelope);
+                        for slot in &mut pts {
+                            slot.1 = (slot.1 * 0.42).min(11.0);
+                        }
+                        ui.p.fill_hills_additive(wx0, wx1, y_base, 11.0, &pts, colors[layer].alpha(super::home::WAVE_LAYERS[layer].alpha * 0.92));
+                    }
+                }
+            });
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    Some(k) => ui.p.image(&k.1, r, r.h / 2.0, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
@@ -648,26 +667,7 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(12.0);
-            f.add(44.0, |ui, r| {
-                let wr = r.center(44.0, 22.0);
-                let baseline_y = wr.bottom() - 2.0;
-                let colors = st.wave.colors();
-                let envelope = st.wave.envelope();
-                if st.look.animations && envelope > 0.001 {
-                    let bands = st.wave.bands();
-                    let phases = st.wave.phases();
-                    for layer in 0..3 {
-                        let mut pts = super::home::sample_wave_layer(wr.x, wr.w, wr.right(), layer, bands[layer], phases[layer], envelope);
-                        for slot in &mut pts {
-                            slot.1 = (slot.1 * 0.62).min(18.0);
-                        }
-                        ui.p.fill_hills_additive(wr.x, wr.right(), baseline_y, 18.0, &pts, colors[layer].alpha(super::home::WAVE_LAYERS[layer].alpha));
-                    }
-                }
-                ui.p.fill(rect(wr.x, baseline_y - 1.0, wr.w, 2.0), 1.0, colors[0].alpha(0.85));
-            });
-            f.gap(14.0);
+            f.gap(16.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
