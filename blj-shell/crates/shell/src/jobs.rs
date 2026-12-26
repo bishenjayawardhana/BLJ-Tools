@@ -53,6 +53,7 @@ pub enum Msg {
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
+    DetectedTown(Option<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
@@ -314,6 +315,55 @@ pub fn towns(link: &Link, name: &str) {
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", blj_shell_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+}
+
+fn parse_ip_town(json: &str) -> Option<Town> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    if v.get("success").and_then(|b| b.as_bool()) == Some(false) {
+        return None;
+    }
+    let city = v.get("city").and_then(|s| s.as_str()).filter(|s| !s.is_empty())?;
+    let lat = v.get("latitude").and_then(|n| n.as_f64())?;
+    let lon = v.get("longitude").and_then(|n| n.as_f64())?;
+    let region = v
+        .get("region")
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let country = v
+        .get("country")
+        .or_else(|| v.get("country_name"))
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let region_str = match (region, country) {
+        (Some(r), Some(c)) if r != c => format!("{r}, {c}"),
+        (Some(r), _) => r,
+        (None, Some(c)) => c,
+        (None, None) => String::new(),
+    };
+    Some(Town {
+        name: city.to_string(),
+        region: region_str,
+        lat,
+        lon,
+    })
+}
+
+/// Auto-detects the user's approximate city via IP geolocation (Open-Meteo weather coordinates).
+pub fn detect_town(link: &Link) {
+    let link = link.clone();
+    thread("detect-town", move || {
+        let town = os::web::get("https://ipwho.is/")
+            .ok()
+            .and_then(|j| parse_ip_town(&j))
+            .or_else(|| {
+                os::web::get("https://ipapi.co/json/")
+                    .ok()
+                    .and_then(|j| parse_ip_town(&j))
+            });
+        link.send(Msg::DetectedTown(town));
+    });
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {

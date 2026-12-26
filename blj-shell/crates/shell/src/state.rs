@@ -250,6 +250,7 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
+    DetectTown,
     Set(Change),
     Toolbox(Rc<dyn Fn(&mut crate::toolbox::ToolboxState)>),
     Autostart(bool),
@@ -665,6 +666,7 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    pub weather_auto_tried: bool,
     pub toolbox: crate::toolbox::ToolboxState,
     pub autostart: bool,
 }
@@ -761,6 +763,7 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            weather_auto_tried: false,
             toolbox: crate::toolbox::ToolboxState::load(),
             autostart: false,
         }

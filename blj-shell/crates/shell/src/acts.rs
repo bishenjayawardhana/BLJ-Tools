@@ -406,6 +406,7 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
+            Act::DetectTown => jobs::detect_town(&self.link),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Toolbox(f) => {
                 f(&mut self.st.toolbox);

@@ -1233,7 +1233,6 @@ impl ToolboxApp {
             clock_widget: self.clock_widget.is_running(),
             stats_widget: self.stats_widget.is_running(),
             live_wallpaper: self.wallpaper.is_running(),
-            search_index: false,
         }
     }
 

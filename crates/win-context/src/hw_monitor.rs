@@ -304,7 +304,6 @@ pub struct InProcessFeatureFlags {
     pub clock_widget: bool,
     pub stats_widget: bool,
     pub live_wallpaper: bool,
-    pub search_index: bool,
 }
 
 #[inline]
@@ -317,14 +316,13 @@ fn utf16_eq_ascii_ignore_case(wide: &[u16], ascii: &[u8]) -> bool {
     })
 }
 
-/// Query OS Working Set RAM (MB) for `[blj-toolbox.exe, blj-shell.exe, blj-launcher.exe]`
+/// Query OS Working Set RAM (MB) for `[blj-toolbox.exe, blj-shell.exe]`
 /// via ToolHelp32 + `GetProcessMemoryInfo` with zero per-process heap allocations.
-fn query_blj_process_working_sets() -> [f64; 3] {
-    let mut totals = [0.0_f64; 3];
-    const TARGETS: [&[u8]; 3] = [
+fn query_blj_process_working_sets() -> [f64; 2] {
+    let mut totals = [0.0_f64; 2];
+    const TARGETS: [&[u8]; 2] = [
         b"blj-toolbox.exe",
         b"blj-shell.exe",
-        b"blj-launcher.exe",
     ];
 
     unsafe {
@@ -374,14 +372,14 @@ fn query_blj_process_working_sets() -> [f64; 3] {
 }
 
 pub(crate) fn build_feature_ram_entries(
-    proc_mb: [f64; 3],
+    proc_mb: [f64; 2],
     flags: &InProcessFeatureFlags,
 ) -> Vec<FeatureRamEntry> {
-    let [toolbox_mb, shell_mb, launcher_mb] = proc_mb;
+    let [toolbox_mb, shell_mb] = proc_mb;
 
     vec![
         FeatureRamEntry {
-            name: "BLJ Tools UI".into(),
+            name: "BLJ Tools Host".into(),
             process_name: "blj-toolbox.exe".into(),
             kind: FeatureRamKind::Process,
             active: toolbox_mb > 0.0,
@@ -393,13 +391,6 @@ pub(crate) fn build_feature_ram_entries(
             kind: FeatureRamKind::Process,
             active: shell_mb > 0.0,
             ram_mb: shell_mb,
-        },
-        FeatureRamEntry {
-            name: "Search / Launcher".into(),
-            process_name: "blj-launcher.exe".into(),
-            kind: FeatureRamKind::Process,
-            active: launcher_mb > 0.0,
-            ram_mb: launcher_mb,
         },
         FeatureRamEntry {
             name: "Clock Widget".into(),
@@ -421,13 +412,6 @@ pub(crate) fn build_feature_ram_entries(
             kind: FeatureRamKind::InProcess,
             active: flags.live_wallpaper,
             ram_mb: if flags.live_wallpaper { 1.2 } else { 0.0 },
-        },
-        FeatureRamEntry {
-            name: "Search Index".into(),
-            process_name: "Index cache".into(),
-            kind: FeatureRamKind::InProcess,
-            active: flags.search_index,
-            ram_mb: if flags.search_index { 4.0 } else { 0.0 },
         },
     ]
 }
@@ -467,16 +451,14 @@ mod tests {
             clock_widget: true,
             stats_widget: true,
             live_wallpaper: false,
-            search_index: false,
         };
-        let entries = build_feature_ram_entries([18.5, 22.0, 0.0], &flags);
-        assert_eq!(entries.len(), 7);
-        assert_eq!(entries[0].name, "BLJ Tools UI");
+        let entries = build_feature_ram_entries([18.5, 22.0], &flags);
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[0].name, "BLJ Tools Host");
         assert!(entries[0].active);
-        assert!(!entries[2].active);
-        assert!(entries[3].active);
-        assert_eq!(entries[3].kind, FeatureRamKind::InProcess);
-        assert!(!entries[5].active);
+        assert!(entries[2].active);
+        assert_eq!(entries[2].kind, FeatureRamKind::InProcess);
+        assert!(!entries[4].active);
         // Total Ecosystem sums only Process entries (18.5 + 22.0 = 40.5), NOT InProcess estimates
         assert!((total_ecosystem_ram_mb(&entries) - 40.5).abs() < 1e-6);
     }
@@ -484,31 +466,29 @@ mod tests {
     #[test]
     fn collect_feature_ram_usage_queries_os_cleanly() {
         let entries = collect_feature_ram_usage(&InProcessFeatureFlags::default());
-        assert_eq!(entries.len(), 7);
+        assert_eq!(entries.len(), 5);
         assert!(total_ecosystem_ram_mb(&entries) >= 0.0);
     }
 
     #[test]
     fn feature_ram_all_flag_combinations_never_double_count_or_nan() {
-        let proc_mb = [14.25, 29.75, 8.5];
+        let proc_mb = [14.25, 29.75];
         let expected_total: f64 = proc_mb.iter().sum();
 
-        for mask in 0u8..16 {
+        for mask in 0u8..8 {
             let flags = InProcessFeatureFlags {
                 clock_widget: (mask & 1) != 0,
                 stats_widget: (mask & 2) != 0,
                 live_wallpaper: (mask & 4) != 0,
-                search_index: (mask & 8) != 0,
             };
             let entries = build_feature_ram_entries(proc_mb, &flags);
-            assert_eq!(entries.len(), 7);
+            assert_eq!(entries.len(), 5);
             for e in &entries {
                 assert!(e.ram_mb.is_finite() && e.ram_mb >= 0.0);
             }
-            assert_eq!(entries[3].active, flags.clock_widget);
-            assert_eq!(entries[4].active, flags.stats_widget);
-            assert_eq!(entries[5].active, flags.live_wallpaper);
-            assert_eq!(entries[6].active, flags.search_index);
+            assert_eq!(entries[2].active, flags.clock_widget);
+            assert_eq!(entries[3].active, flags.stats_widget);
+            assert_eq!(entries[4].active, flags.live_wallpaper);
             assert!((total_ecosystem_ram_mb(&entries) - expected_total).abs() < 1e-9);
         }
 
@@ -518,10 +498,9 @@ mod tests {
                 clock_widget: all_on,
                 stats_widget: all_on,
                 live_wallpaper: all_on,
-                search_index: all_on,
             };
             let live = collect_feature_ram_usage(&flags);
-            assert_eq!(live.len(), 7);
+            assert_eq!(live.len(), 5);
             for e in &live {
                 assert!(e.ram_mb.is_finite() && e.ram_mb >= 0.0);
             }

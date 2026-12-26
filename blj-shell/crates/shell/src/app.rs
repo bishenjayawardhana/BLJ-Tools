@@ -652,6 +652,9 @@ impl App {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t);
                     self.after(Tick::Weather, 30 * 60_000);
+                } else if !self.st.weather_auto_tried {
+                    self.st.weather_auto_tried = true;
+                    jobs::detect_town(&self.link);
                 }
             }
             Tick::Calendars => {
@@ -1164,6 +1167,10 @@ impl App {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
+            Msg::DetectedTown(Some(town)) => {
+                self.set(move |c| c.weather.town = Some(town.clone()));
+            }
+            Msg::DetectedTown(None) => {}
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
