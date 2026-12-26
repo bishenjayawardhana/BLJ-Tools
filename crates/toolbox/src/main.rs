@@ -214,21 +214,11 @@ fn default_brand_name() -> String {
     "BLJ Tools".into()
 }
 
-fn to_cursive_script(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            'A'..='Z' => char::from_u32(0x1D4D0 + (c as u32 - 'A' as u32)).unwrap_or(c),
-            'a'..='z' => char::from_u32(0x1D4EA + (c as u32 - 'a' as u32)).unwrap_or(c),
-            _ => c,
-        })
-        .collect()
-}
-
-fn format_brand_header(name: &str, cursive: bool) -> String {
+fn split_brand_header(name: &str, cursive: bool) -> (Option<String>, String) {
     let trimmed = name.trim();
     let base = if trimmed.is_empty() { "BLJ Tools" } else { trimmed };
     if !cursive {
-        return base.to_string();
+        return (None, base.to_string());
     }
     let mut parts = base.split_whitespace();
     if let Some(first) = parts.next() {
@@ -237,7 +227,7 @@ fn format_brand_header(name: &str, cursive: bool) -> String {
             && (2..=4).contains(&first.chars().count())
             && first.chars().all(|c| c.is_ascii_uppercase())
         {
-            return format!("{} {}", to_cursive_script(first), rest.join(" "));
+            return (Some(first.to_string()), rest.join(" "));
         }
     }
     let initials: String = base
@@ -247,9 +237,9 @@ fn format_brand_header(name: &str, cursive: bool) -> String {
         .map(|c| c.to_ascii_uppercase())
         .collect();
     if initials.is_empty() {
-        base.to_string()
+        (None, base.to_string())
     } else {
-        format!("{} · {}", to_cursive_script(&initials), base)
+        (Some(initials), format!("· {base}"))
     }
 }
 
@@ -434,10 +424,19 @@ fn prepare_and_render_text(
             Metrics::new(spec.font_size, spec.line_height),
         );
         buf.set_size(&mut text.font_system, Some(spec.max_w.max(8.0)), Some(spec.max_h.max(8.0)));
-        let attrs = if is_lucide_glyph(&spec.text) {
+        let (display_text, use_cursive) = if let Some(s) = spec.text.strip_prefix('\u{2063}') {
+            (s, true)
+        } else {
+            (spec.text.as_str(), false)
+        };
+        let attrs = if !use_cursive && is_lucide_glyph(display_text) {
             Attrs::new()
                 .family(Family::Name("lucide"))
                 .weight(Weight::NORMAL)
+        } else if use_cursive {
+            Attrs::new()
+                .family(Family::Name("Segoe Script"))
+                .weight(Weight::BOLD)
         } else {
             Attrs::new()
                 .family(Family::SansSerif)
@@ -447,7 +446,7 @@ fn prepare_and_render_text(
                     Weight::NORMAL
                 })
         };
-        buf.set_text(&mut text.font_system, &spec.text, attrs, Shaping::Advanced);
+        buf.set_text(&mut text.font_system, display_text, attrs, Shaping::Advanced);
         let align = if spec.centered {
             Some(glyphon::cosmic_text::Align::Center)
         } else {
@@ -5118,12 +5117,32 @@ if ($pins.Count -gt 0) {
             0.0, 0.0, w, TOPBAR_H, 0.0, pal.bg_app, pal.border, 1.0, 0.0,
         ));
         // Real `assets/blj_tools_256.png` logo is rendered at (14.0, 10.0, 32x32) via IconRenderer!
-        let brand_header = format_brand_header(&self.app_brand_name, self.cursive_brand_monogram);
+        let (cursive_init, brand_rest) = split_brand_header(&self.app_brand_name, self.cursive_brand_monogram);
+        let text_left = if let Some(init) = cursive_init {
+            let init_w = (init.chars().count() as f32 * 11.2 + 4.0).clamp(24.0, 56.0);
+            chrome_texts.push(TextSpec {
+                text: format!("\u{2063}{init}"),
+                left: 54.0,
+                top: 7.5,
+                max_w: init_w + 8.0,
+                max_h: 22.0,
+                clip_top: 0.0,
+                clip_bottom: TOPBAR_H,
+                font_size: 15.0,
+                line_height: 20.0,
+                bold: true,
+                centered: false,
+                color: pal.accent_ink,
+            });
+            54.0 + init_w
+        } else {
+            54.0
+        };
         chrome_texts.push(TextSpec {
-            text: brand_header,
-            left: 54.0,
+            text: brand_rest,
+            left: text_left,
             top: 9.0,
-            max_w: 136.0,
+            max_w: (192.0 - text_left).max(40.0),
             max_h: 20.0,
             clip_top: 0.0,
             clip_bottom: TOPBAR_H,
