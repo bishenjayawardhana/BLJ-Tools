@@ -204,6 +204,53 @@ struct ToolboxConfig {
     live_wallpaper_path: Option<String>,
     #[serde(default)]
     start_with_windows: bool,
+    #[serde(default = "default_brand_name")]
+    app_brand_name: String,
+    #[serde(default = "default_true_b")]
+    cursive_brand_monogram: bool,
+}
+
+fn default_brand_name() -> String {
+    "BLJ Tools".into()
+}
+
+fn to_cursive_script(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'A'..='Z' => char::from_u32(0x1D4D0 + (c as u32 - 'A' as u32)).unwrap_or(c),
+            'a'..='z' => char::from_u32(0x1D4EA + (c as u32 - 'a' as u32)).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
+fn format_brand_header(name: &str, cursive: bool) -> String {
+    let trimmed = name.trim();
+    let base = if trimmed.is_empty() { "BLJ Tools" } else { trimmed };
+    if !cursive {
+        return base.to_string();
+    }
+    let mut parts = base.split_whitespace();
+    if let Some(first) = parts.next() {
+        let rest: Vec<&str> = parts.collect();
+        if !rest.is_empty()
+            && (2..=4).contains(&first.chars().count())
+            && first.chars().all(|c| c.is_ascii_uppercase())
+        {
+            return format!("{} {}", to_cursive_script(first), rest.join(" "));
+        }
+    }
+    let initials: String = base
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(3)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if initials.is_empty() {
+        base.to_string()
+    } else {
+        format!("{} · {}", to_cursive_script(&initials), base)
+    }
 }
 
 fn default_surf_on() -> [bool; 8] {
@@ -264,6 +311,8 @@ impl Default for ToolboxConfig {
             genie_animation_enabled: true,
             live_wallpaper_path: None,
             start_with_windows: false,
+            app_brand_name: default_brand_name(),
+            cursive_brand_monogram: true,
         }
     }
 }
@@ -914,6 +963,9 @@ struct ToolboxApp {
     max_sidebar_scroll_y: f32,
     search_query: String,
     search_focused: bool,
+    app_brand_name: String,
+    cursive_brand_monogram: bool,
+    brand_focused: bool,
     widget_cat: usize,
 
     // Live per-surface personalization state + Win11 Native XAML TAP Engine
@@ -1095,6 +1147,13 @@ impl ToolboxApp {
             max_sidebar_scroll_y: 0.0,
             search_query: String::new(),
             search_focused: false,
+            app_brand_name: if cfg.app_brand_name.trim().is_empty() {
+                default_brand_name()
+            } else {
+                cfg.app_brand_name.clone()
+            },
+            cursive_brand_monogram: cfg.cursive_brand_monogram,
+            brand_focused: false,
             widget_cat: 3, // Preset Clocks selected initially (matches HTML ref!)
             headless,
             ui_scale: 1.0,
@@ -1211,6 +1270,8 @@ impl ToolboxApp {
             genie_animation_enabled: self.genie_animation_enabled,
             live_wallpaper_path: self.live_wallpaper_path.clone(),
             start_with_windows: self.start_with_windows,
+            app_brand_name: self.app_brand_name.clone(),
+            cursive_brand_monogram: self.cursive_brand_monogram,
         };
         let _ = cfg.save();
     }
@@ -1397,10 +1458,31 @@ impl ToolboxApp {
             }
             ActionId::FocusSearch => {
                 self.search_focused = true;
+                self.brand_focused = false;
             }
             ActionId::ClearSearch => {
                 self.search_query.clear();
                 self.search_focused = false;
+            }
+            ActionId::FocusBrandInput => {
+                self.brand_focused = true;
+                self.search_focused = false;
+            }
+            ActionId::ToggleCursiveBrand => {
+                self.cursive_brand_monogram = !self.cursive_brand_monogram;
+                self.save_config();
+            }
+            ActionId::ResetBrandName => {
+                self.app_brand_name = default_brand_name();
+                self.brand_focused = false;
+                if let Some(w) = &self.window {
+                    w.set_title(&format!(
+                        "{} — Windows Customization, Hardware Monitor & Tweaks",
+                        self.app_brand_name
+                    ));
+                }
+                self.save_config();
+                self.set_toast("Software name reset to BLJ Tools");
             }
             ActionId::ToggleLogs => {
                 self.logs_enabled = !self.logs_enabled;
@@ -4628,7 +4710,30 @@ if ($pins.Count -gt 0) {
 
             PageId::About | PageId::Settings => {
                 let auto_on = is_startup_enabled();
+                let brand_label_owned = if self.brand_focused {
+                    format!("{}|", self.app_brand_name)
+                } else if self.app_brand_name.trim().is_empty() {
+                    "Click to rename...".to_string()
+                } else {
+                    self.app_brand_name.clone()
+                };
                 let rows = vec![
+                    SettingRow {
+                        title: "Software Name & Cursive Initials",
+                        desc: "Customize the app title & cursive initials shown in the header (saved locally for anyone cloning the repo)",
+                        ctrls: vec![
+                            RowCtrl::DynBtn(
+                                brand_label_owned,
+                                self.brand_focused,
+                                ActionId::FocusBrandInput,
+                            ),
+                            RowCtrl::Btn("Reset", false, false, ActionId::ResetBrandName),
+                            RowCtrl::Switch(
+                                self.cursive_brand_monogram,
+                                ActionId::ToggleCursiveBrand,
+                            ),
+                        ],
+                    },
                     SettingRow {
                         title: "BLJ Tools (Native Rust Edition)",
                         desc: "100% English Windows 10/11 customization, monitoring & tweaking utility — zero ads, zero login",
@@ -4967,11 +5072,12 @@ if ($pins.Count -gt 0) {
             0.0, 0.0, w, TOPBAR_H, 0.0, pal.bg_app, pal.border, 1.0, 0.0,
         ));
         // Real `assets/blj_tools_256.png` logo is rendered at (14.0, 10.0, 32x32) via IconRenderer!
+        let brand_header = format_brand_header(&self.app_brand_name, self.cursive_brand_monogram);
         chrome_texts.push(TextSpec {
-            text: "BLJ Tools".into(),
+            text: brand_header,
             left: 54.0,
             top: 9.0,
-            max_w: 120.0,
+            max_w: 136.0,
             max_h: 20.0,
             clip_top: 0.0,
             clip_bottom: TOPBAR_H,
@@ -5416,7 +5522,10 @@ impl ApplicationHandler<TrayCommand> for ToolboxApp {
             return;
         }
         let mut attrs = WindowAttributes::default()
-            .with_title("BLJ Tools — Windows Customization, Hardware Monitor & Tweaks")
+            .with_title(&format!(
+                "{} — Windows Customization, Hardware Monitor & Tweaks",
+                self.app_brand_name
+            ))
             .with_inner_size(LogicalSize::new(1060.0, 700.0))
             .with_visible(!self.startup_silent);
         if let Some(icon) = load_window_icon() {
@@ -5558,7 +5667,48 @@ impl ApplicationHandler<TrayCommand> for ToolboxApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if matches!(&event.logical_key, Key::Named(NamedKey::Escape)) {
+                if self.brand_focused {
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Escape) | Key::Named(NamedKey::Enter) => {
+                            if self.app_brand_name.trim().is_empty() {
+                                self.app_brand_name = default_brand_name();
+                            }
+                            self.brand_focused = false;
+                            self.save_config();
+                        }
+                        Key::Named(NamedKey::Backspace) => {
+                            self.app_brand_name.pop();
+                            self.save_config();
+                        }
+                        Key::Named(NamedKey::Space) => {
+                            if self.app_brand_name.chars().count() < 28 {
+                                self.app_brand_name.push(' ');
+                                self.save_config();
+                            }
+                        }
+                        Key::Character(s) => {
+                            if !s.chars().any(|c| c.is_control())
+                                && self.app_brand_name.chars().count() < 28
+                            {
+                                self.app_brand_name.push_str(s.as_str());
+                                self.save_config();
+                            }
+                        }
+                        _ => {}
+                    }
+                    if let Some(w) = &self.window {
+                        let title_brand = if self.app_brand_name.trim().is_empty() {
+                            "BLJ Tools"
+                        } else {
+                            self.app_brand_name.trim()
+                        };
+                        w.set_title(&format!(
+                            "{title_brand} — Windows Customization, Hardware Monitor & Tweaks"
+                        ));
+                        w.request_redraw();
+                    }
+                    self.ui_dirty = true;
+                } else if matches!(&event.logical_key, Key::Named(NamedKey::Escape)) {
                     self.search_query.clear();
                     self.search_focused = false;
                     self.scroll_y = 0.0;
@@ -5613,6 +5763,9 @@ impl ApplicationHandler<TrayCommand> for ToolboxApp {
                 {
                     if act != ActionId::FocusSearch {
                         self.search_focused = false;
+                    }
+                    if act != ActionId::FocusBrandInput {
+                        self.brand_focused = false;
                     }
                     if act == ActionId::QuitCompletely {
                         if let Some(ref mut tap) = self.xaml_tap {

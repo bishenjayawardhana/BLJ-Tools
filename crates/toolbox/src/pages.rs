@@ -266,6 +266,9 @@ pub enum ActionId {
     OpenConfigFolder,
     OpenTaskManager,
     LaunchFloatingDock,
+    FocusBrandInput,
+    ToggleCursiveBrand,
+    ResetBrandName,
     QuitCompletely,
 }
 
