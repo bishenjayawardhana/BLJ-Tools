@@ -1,0 +1,13 @@
+[package]
+name = "blj-setup"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+# When enabled by scripts/build-release.ps1, embeds the compiled release blj-launcher.exe
+embed-payload = []
+
+[dependencies]
+win-context = { path = "../win-context" }
+windows.workspace = true

@@ -1,0 +1,9 @@
+[package]
+name = "win-context"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glass-engine = { path = "../glass-engine" }
+serde.workspace = true
+windows.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "blj-xaml-tap"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "blj_xaml_tap"
+crate-type = ["cdylib"]
+
+[dependencies]

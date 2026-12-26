@@ -1,0 +1,14 @@
+[package]
+name = "blj-shell-core"
+description = "Configuration, layout and logic of the BLJ Glass Shell, free of OS code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+blj-shell-shapes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "blj-toolbox"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "blj-toolbox"
+path = "src/main.rs"
+
+[dependencies]
+glass-engine = { path = "../glass-engine" }
+win-context = { path = "../win-context" }
+glyphon.workspace = true
+image.workspace = true
+pollster.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wgpu.workspace = true
+winit.workspace = true

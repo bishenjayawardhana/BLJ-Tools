@@ -1,0 +1,375 @@
+//! Which app buttons the bar shows, and matching windows to apps.
+
+/// The app that is also the desktop.
+pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Task {
+    pub id: String,
+    pub windows: Vec<isize>,
+    pub pinned: bool,
+}
+
+/// `order` is the user's arrangement and survives between calls; new apps go to its end.
+/// `windows` are `(window, app id)`, front to back.
+pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
+    let mut seen = std::collections::HashSet::new();
+    order.retain(|id| (pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
+    for p in pins {
+        if !order.contains(p) {
+            // After the pin before it, so that pins keep their order when nothing was moved.
+            let i = pins.iter().position(|x| x == p).unwrap_or(0);
+            let at = pins[..i].iter().rev().find_map(|q| order.iter().position(|o| o == q)).map_or(0, |x| x + 1);
+            order.insert(at, p.clone());
+        }
+    }
+    // Older windows are at the back.
+    for (_, id) in windows.iter().rev() {
+        if !order.contains(id) {
+            order.push(id.clone());
+        }
+    }
+    order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+}
+
+/// Result of 3-section taskbar arrangement.
+/// - Section 1 (`tasks[..permanent_count]`): `permanent_pins` in configured order; never displaced into overflow.
+/// - Section 2 (`tasks[permanent_count..permanent_count + open_priority_count]`): running non-permanent windows.
+/// - Section 2b / 3 (`tasks[permanent_count + open_priority_count..]`): closed non-permanent `pins`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sections {
+    pub tasks: Vec<Task>,
+    pub permanent_count: usize,
+    pub open_priority_count: usize,
+}
+
+impl Sections {
+    /// Split into `(visible_on_bar, overflow)` given `max_slots`.
+    /// Section 1 (`permanent_count`) is never displaced into overflow by Section 2.
+    pub fn partition(&self, max_slots: usize) -> (&[Task], &[Task]) {
+        let take = max_slots.max(self.permanent_count).min(self.tasks.len());
+        (&self.tasks[..take], &self.tasks[take..])
+    }
+}
+
+/// 3-section arrangement:
+/// 1. `permanent_pins` (open or closed, in configured order)
+/// 2. Open-window priority: running windows not in `permanent_pins`
+/// 3. Closed non-permanent `pins` (filling remaining slots, then overflow)
+pub fn arrange_sections(order: &mut Vec<String>, permanent_pins: &[String], pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Sections {
+    let windows_for = |id: &str| -> Vec<isize> { windows.iter().filter(|w| w.1 == id).map(|w| w.0).collect() };
+
+    let mut tasks = Vec::new();
+    let mut perm_seen = std::collections::HashSet::new();
+    for id in permanent_pins {
+        if hidden.contains(id) || !perm_seen.insert(id.clone()) {
+            continue;
+        }
+        tasks.push(Task { id: id.clone(), windows: windows_for(id), pinned: true });
+    }
+    let permanent_count = tasks.len();
+
+    // Maintain user's relative ordering for non-permanent items in `order`.
+    let non_perm_pins: Vec<String> = pins.iter().filter(|id| !perm_seen.contains(*id)).cloned().collect();
+    let mut seen = std::collections::HashSet::new();
+    order.retain(|id| !perm_seen.contains(id) && (non_perm_pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
+    for p in &non_perm_pins {
+        if !order.contains(p) {
+            let i = non_perm_pins.iter().position(|x| x == p).unwrap_or(0);
+            let at = non_perm_pins[..i].iter().rev().find_map(|q| order.iter().position(|o| o == q)).map_or(0, |x| x + 1);
+            order.insert(at, p.clone());
+        }
+    }
+    for (_, id) in windows.iter().rev() {
+        if !perm_seen.contains(id) && !order.contains(id) {
+            order.push(id.clone());
+        }
+    }
+
+    let mut closed_pins = Vec::new();
+    let mut open_priority_count = 0;
+    for id in order.iter() {
+        if hidden.contains(id) || perm_seen.contains(id) {
+            continue;
+        }
+        let w = windows_for(id);
+        let pinned = non_perm_pins.contains(id);
+        if !w.is_empty() {
+            tasks.push(Task { id: id.clone(), windows: w, pinned });
+            open_priority_count += 1;
+        } else if pinned {
+            closed_pins.push(Task { id: id.clone(), windows: w, pinned: true });
+        }
+    }
+    tasks.extend(closed_pins);
+
+    Sections { tasks, permanent_count, open_priority_count }
+}
+
+/// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
+/// one that was used last. `windows` are front to back.
+pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
+    windows.iter().find(|w| **w == active).or(windows.first()).copied()
+}
+
+/// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
+pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
+    let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
+    own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
+}
+
+/// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
+pub fn pins_first(order: &mut [String], pins: &[String]) {
+    order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
+}
+
+/// Finds the installed app a window belongs to. `apps` are `(id, program behind the shortcut)`.
+pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize> {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    if !aumid.is_empty() {
+        if let Some(i) = apps.iter().position(|a| same(a.0, aumid)) {
+            return Some(i);
+        }
+    }
+    if exe.is_empty() {
+        return None;
+    }
+    // Folder windows do not say whose they are.
+    if exe.to_lowercase().ends_with("\\explorer.exe") {
+        if let Some(i) = apps.iter().position(|a| same(a.0, EXPLORER)) {
+            return Some(i);
+        }
+    }
+    if let Some(i) = apps.iter().position(|a| same(a.1, exe)) {
+        return Some(i);
+    }
+    // Launchers that update themselves: `…\Name\Update.exe` or `…\Name\Name.exe` starts `…\Name\app-1.2\Name.exe`.
+    let split = |p: &str| p.rfind('\\').map(|i| (p[..=i].to_lowercase(), p[i + 1..].to_lowercase()));
+    let (dir, name) = split(exe)?;
+    let same_name = apps.iter().position(|a| split(a.1).is_some_and(|(d, n)| (n == "update.exe" || n == name) && dir.starts_with(&d)));
+    // Games are below the folder of Steam, but they are not Steam.
+    if same_name.is_some() || dir.contains("\\steamapps\\") {
+        return same_name;
+    }
+    // Programs that leave their windows to a helper further down: `…\Steam.exe` to `…\bin\steamwebhelper.exe`,
+    // `…\Name.Launcher.exe` to `…\v1.2\Name.Client.exe`.
+    apps.iter().position(|a| {
+        split(a.1).is_some_and(|(d, n)| {
+            let own = n.trim_end_matches(".exe").trim_end_matches("launcher").trim_end_matches(['.', '-', '_', ' ']);
+            own.len() > 2 && name.starts_with(own) && dir.len() > d.len() && dir.starts_with(&d)
+        })
+    })
+}
+
+/// Which task owns a media session? Each window supplies (task, app id, executable).
+/// Some players publish only a file name. Two browser profiles can share that file.
+pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a str, &'a str)> + Clone) -> Option<&'a str> {
+    if source.is_empty() {
+        return None;
+    }
+    let same = |s: &str| source.eq_ignore_ascii_case(s);
+    let mut exact = windows.clone().filter_map(|(task, app, _)| (same(app) || same(task)).then_some(task));
+    if let Some(first) = exact.next() {
+        return exact.all(|id| id == first).then_some(first);
+    }
+    let file = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
+    let mut by_exe = windows.filter_map(|(task, _, exe)| (same(exe) || file && exe.rsplit('\\').next().is_some_and(same)).then_some(task));
+    let first = by_exe.next()?;
+    by_exe.all(|id| id == first).then_some(first)
+}
+
+/// Something pinned to the Windows taskbar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shortcut {
+    pub id: String,
+    /// What it starts, if that is all it does. With arguments it can be anything the program does, such as a web
+    /// page in a window of its own or one profile of a browser.
+    pub program: String,
+    /// The file of the shortcut.
+    pub file: String,
+}
+
+/// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
+/// from its window, or a name that only the shortcut on the taskbar uses. If the program is in no list of apps, it
+/// goes by its path, and if there is more to it than the program, by the shortcut. A pin that nobody recognises
+/// stays as it is.
+pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for p in pins {
+        let known = apps.iter().any(|a| a.0 == p);
+        let shortcut = shortcuts.iter().find(|s| s.id == *p);
+        let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
+        let app = if known { None } else { match_app("", exe, apps) };
+        let id = match app {
+            Some(i) => apps[i].0,
+            None if known || apps.is_empty() => p,
+            None if exe.is_empty() => shortcut.map_or(p, |s| &s.file),
+            None => exe,
+        };
+        let id = id.to_string();
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// A window that names itself like a shortcut on the taskbar belongs to that one: it is how the profiles of a browser
+/// stay apart. Apps in the list keep their own names.
+pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &str)]) -> Option<&'a str> {
+    let s = shortcuts.iter().find(|s| !aumid.is_empty() && s.id.eq_ignore_ascii_case(aumid))?;
+    (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+    fn ids(t: &[Task]) -> String {
+        t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn a_message_shows_the_window_in_use() {
+        assert_eq!(to_show(&[], 7), None);
+        assert_eq!(to_show(&[1, 2], 7), Some(1));
+        // Already in front: that one stays, instead of the next one coming or it being put away.
+        assert_eq!(to_show(&[1], 1), Some(1));
+        assert_eq!(to_show(&[1, 2], 2), Some(2));
+    }
+    #[test]
+    fn pins_first_then_open_ones() {
+        let mut o = vec![];
+        let w = [(1, "x".to_string()), (2, "b".into()), (3, "y".into()), (4, "x".into())];
+        let t = arrange(&mut o, &s(&["a", "b"]), &w, &[]);
+        assert_eq!(ids(&t), "abxy");
+        assert_eq!((t[2].windows.as_slice(), t[2].pinned, t[0].windows.len()), (&[1, 4][..], false, 0));
+        // Moved by the user: the arrangement holds, a closed app leaves, a new pin finds its place.
+        o = s(&["x", "a", "b", "y"]);
+        let t = arrange(&mut o, &s(&["a", "c", "b"]), &w[..2], &[]);
+        assert_eq!(ids(&t), "xacb");
+        assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
+    }
+    #[test]
+    fn a_screen_with_only_its_own_windows() {
+        let w = [(1, "x".to_string()), (2, "b".into()), (3, "y".into()), (4, "x".into())];
+        let all = arrange(&mut vec![], &s(&["a", "b"]), &w, &[]);
+        let there = only(&all, false, |h| h == 3 || h == 4);
+        assert_eq!(ids(&there), "xy");
+        assert_eq!(there[0].windows, [4], "not the one on the other screen");
+        let main = only(&all, true, |h| h == 1);
+        assert_eq!((ids(&main).as_str(), main[1].windows.len()), ("abx", 0), "pins stay, without a mark");
+    }
+    #[test]
+    fn a_helper_belongs_to_its_app() {
+        let apps = [("Steam", r"C:\Steam\steam.exe"), ("Vpn", r"C:\P\Vpn\Vpn.Launcher.exe"), ("Go", r"C:\P\go.exe")];
+        assert_eq!(match_app("", r"C:\Steam\bin\cef\steamwebhelper.exe", &apps), Some(0));
+        assert_eq!(match_app("", r"C:\P\Vpn\v5.1\Vpn.Client.exe", &apps), Some(1));
+        assert_eq!(match_app("", r"C:\Steam\steamapps\common\World\steamworld.exe", &apps), None, "a game is not Steam");
+        assert_eq!(match_app("", r"C:\Steam\steamreport.exe", &apps), None, "next to the app, not below it");
+        assert_eq!(match_app("", r"C:\P\Other\gopher.exe", &apps), None, "too short a name to go by");
+    }
+    #[test]
+    fn pins_that_cannot_be_started_are_exchanged() {
+        let apps = [("Edge", r"C:\Edge\msedge.exe"), ("Steam", r"C:\Steam\steam.exe"), ("Vpn", r"C:\P\Vpn\Vpn.Launcher.exe")];
+        let shortcuts = [("Vpn.Taskbar", r"C:\P\Vpn\Vpn.Launcher.exe"), ("Only.Pinned", r"D:\only.exe"), ("Edge", r"C:\old.exe")];
+        let shortcuts = shortcuts.map(|(id, exe)| Shortcut { id: id.into(), program: exe.into(), file: format!(r"C:\Pins\{id}.lnk") });
+        let pins = s(&["Edge", r"C:\Steam\bin\cef\steamwebhelper.exe", "Vpn.Taskbar", "Gone", r"C:\other.exe", "Steam", "Only.Pinned"]);
+        let good = mend(&pins, &shortcuts, &apps);
+        assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
+        assert_eq!(mend(&good, &shortcuts, &apps), good);
+        assert_eq!(mend(&pins, &shortcuts, &[]), pins, "before the apps are known");
+    }
+    #[test]
+    fn profiles_of_a_browser_stay_apart() {
+        let apps = [("Browser", r"C:\B\browser.exe")];
+        let own = |n: u8| Shortcut { id: format!("Browser.UserData.Profile{n}"), program: String::new(), file: format!(r"C:\Pins\{n}\Browser.lnk") };
+        let shortcuts = [own(1), own(2), Shortcut { id: "Browser".into(), program: String::new(), file: r"C:\Pins\Browser.lnk".into() }];
+        let pins = s(&["Browser.UserData.Profile1", "Browser", "Browser.UserData.Profile2"]);
+        assert_eq!(mend(&pins, &shortcuts, &apps), s(&[r"C:\Pins\1\Browser.lnk", "Browser", r"C:\Pins\2\Browser.lnk"]));
+        assert_eq!(own_shortcut("Browser.UserData.Profile2", &shortcuts, &apps), Some(r"C:\Pins\2\Browser.lnk"));
+        assert_eq!(own_shortcut("Browser", &shortcuts, &apps), None, "an app of its own");
+        assert_eq!(own_shortcut("", &shortcuts, &apps), None);
+        assert_eq!(own_shortcut("Browser.UserData.Profile3", &shortcuts, &apps), None);
+    }
+    #[test]
+    fn pins_that_come_late_still_lead() {
+        let w = [(1, "c".to_string()), (2, "x".into()), (3, "a".into())];
+        let mut o = vec![];
+        arrange(&mut o, &[], &w, &[]);
+        let pins = s(&["a", "b", "c"]);
+        pins_first(&mut o, &pins);
+        assert_eq!(ids(&arrange(&mut o, &pins, &w, &[])), "abcx");
+    }
+    #[test]
+    fn media_owner_needs_one_task_even_with_several_windows() {
+        let work = ("work.lnk", "Browser.Work", r"C:\Apps\Browser.exe");
+        let home = ("home.lnk", "Browser.Home", work.2);
+        let windows = [work, home, work];
+        assert_eq!(media_owner("browser.WORK", windows.into_iter()), Some("work.lnk"));
+        assert_eq!(media_owner("browser.exe", windows.into_iter()), None);
+        assert_eq!(media_owner(work.2, windows.into_iter()), None);
+        assert_eq!(media_owner("BROWSER.exe", [work, work].into_iter()), Some("work.lnk"));
+        assert_eq!(media_owner("", [("task", "", "")].into_iter()), None);
+    }
+
+    #[test]
+    fn whose_window() {
+        let apps = [
+            ("Brave", r"C:\Brave\brave.exe"),
+            ("Discord.Discord", r"C:\L\Discord\Update.exe"),
+            ("Edge", r"C:\Edge\msedge.exe"),
+            ("Kit", r"C:\Windows\explorer.exe"),
+            ("Microsoft.Windows.Explorer", ""),
+        ];
+        assert_eq!(match_app("", r"C:\Windows\Explorer.EXE", &apps), Some(4));
+        assert_eq!(match_app("brave", r"C:\other.exe", &apps), Some(0));
+        assert_eq!(match_app("", r"c:\edge\MSEDGE.exe", &apps), Some(2));
+        assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Discord.exe", &apps), Some(1));
+        let apps = [("Discord.Discord", r"C:\L\Discord\Discord.exe")];
+        assert_eq!(match_app("", r"C:\L\discord\app-1.0\Discord.exe", &apps), Some(0));
+        assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
+        assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
+        assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+
+    #[test]
+    fn three_section_ordering_and_overflow() {
+        let mut o = vec![];
+        let perm = s(&["p1", "p2"]);
+        let pins = s(&["pin_closed1", "pin_open", "pin_closed2", "p1"]);
+        let w = [(1, "run1".into()), (2, "pin_open".into()), (3, "p2".into()), (4, "run2".into())];
+        let sec = arrange_sections(&mut o, &perm, &pins, &w, &[]);
+
+        // Section 1: p1 (closed), p2 (open) in configured order, deduplicated from pins.
+        assert_eq!(sec.permanent_count, 2);
+        // Section 2a: running non-permanent windows come before closed non-permanent pins.
+        assert_eq!(sec.open_priority_count, 3);
+        assert_eq!(ids(&sec.tasks[..2]), "p1p2");
+        assert!(sec.tasks[2..5].iter().all(|t| !t.windows.is_empty()));
+        assert_eq!(sec.tasks[5..].iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["pin_closed1", "pin_closed2"]);
+
+        // Partition: Section 1 is never displaced into overflow even when max_slots is tight.
+        let (bar, over) = sec.partition(1);
+        assert_eq!(ids(bar), "p1p2");
+        assert_eq!(over.len(), 5);
+
+        // With 6 slots: 2 permanent + 3 open + 1 closed pin on bar, 1 closed pin in overflow.
+        let (bar, over) = sec.partition(6);
+        assert_eq!(bar.len(), 6);
+        assert_eq!(over.len(), 1);
+        assert_eq!(over[0].id, "pin_closed2");
+
+        // Zero max_slots still never displaces Section 1, and duplicate/hidden permanent pins are handled safely.
+        let (bar0, over0) = sec.partition(0);
+        assert_eq!(ids(bar0), "p1p2");
+        assert_eq!(over0.len(), 5);
+
+        let mut o2 = vec![];
+        let sec_dedup = arrange_sections(&mut o2, &s(&["p1", "p1", "p_hidden"]), &s(&["pin1"]), &[(10, "p_hidden".into()), (11, "run".into())], &s(&["p_hidden"]));
+        assert_eq!(sec_dedup.permanent_count, 1);
+        assert_eq!(sec_dedup.open_priority_count, 1);
+        assert_eq!(ids(&sec_dedup.tasks), "p1runpin1");
+    }
+}

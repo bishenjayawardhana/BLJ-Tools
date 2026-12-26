@@ -1,0 +1,12 @@
+/target
+**/*.rs.bk
+*.pdb
+*.log
+/snapshots
+/screenshots
+/references
+/dist
+/.vscode
+
+blj-shell/target/
+
