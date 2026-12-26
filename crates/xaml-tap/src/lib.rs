@@ -780,8 +780,17 @@ impl UiThreadEngine {
                 });
             matched_new = true;
         }
-        // 3. Three-Finger Up (Win+Tab Task View) Virtual Desktops Bottom Bar
-        else if nm == "VirtualDesktopBarBackground" || nm == "VirtualDesktopSwitcherBackground" {
+        // 3. Three-Finger Up (Win+Tab Task View) Virtual Desktops Bottom Bar & 3-Finger Left/Right Switcher
+        else if nm == "VirtualDesktopBarBackground"
+            || nm == "VirtualDesktopSwitcherBackground"
+            || nm == "TaskSwitcherBackground"
+            || nm == "AltTabBackground"
+            || ((nm == "BackgroundBorder" || nm == "BackgroundFill")
+                && (rel.Parent != 0
+                    && (self.has_ancestor_matching(rel.Parent, "VirtualDesktop")
+                        || self.has_ancestor_matching(rel.Parent, "TaskSwitcher")
+                        || self.has_ancestor_matching(rel.Parent, "AltTab"))))
+        {
             self.taskview_bars
                 .entry(elem.Handle)
                 .or_insert_with(|| StyledElement {

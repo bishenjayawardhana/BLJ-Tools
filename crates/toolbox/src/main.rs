@@ -1298,14 +1298,14 @@ impl ToolboxApp {
         let autohide_tucked = is_primary_taskbar_autohide_tucked();
         let tb_on = self.surf_on[ShellSurface::Taskbar as usize];
 
-        // Task View 3-finger-up Virtual Desktops bottom bar matches Task View scenario (if enabled) or active Taskbar style!
+        // Task View 3-finger-up Virtual Desktops bottom bar & 3-finger left/right switcher match Task View scenario (if enabled) or active style!
         let tv_scen = self.tb_scenarios[TaskbarScenario::TaskViewOpened as usize];
         let (tv_style, tv_tint) = if tv_scen.enabled {
             (tv_scen.style, tv_scen.tint_aabbggrr)
         } else {
             (rule.style, rule.tint_aabbggrr)
         };
-        let tv_on = tb_on && self.taskview_bar_glass;
+        let tv_on = self.taskview_bar_glass;
 
         if let Some(ref mut tap) = self.xaml_tap {
             tap.sync_state(
@@ -3586,6 +3586,44 @@ if ($pins.Count -gt 0) {
                     &tray_rows,
                 );
                 }
+
+                // Always show Multitasking Desktops Bar & 3-Finger Switcher Glass (works with both BLJ Glass Shell & Win11 Taskbar!)
+                let tv_idx = TaskbarScenario::TaskViewOpened as usize;
+                let tv_scen = self.tb_scenarios[tv_idx];
+                let tv_style_enum = u8_to_style(tv_scen.style);
+                let (_, tv_rgba) = tint_preview(tv_scen.tint_aabbggrr);
+                let mut tv_ctrls = vec![RowCtrl::DynBtn(
+                    format!("Mode: {}", style_short(tv_style_enum)),
+                    self.taskview_bar_glass,
+                    ActionId::CycleScenarioStyle(tv_idx as u8),
+                )];
+                if tv_style_enum != NativeTaskbarStyle::Clear {
+                    tv_ctrls.push(RowCtrl::Swatch(tv_rgba, ActionId::CycleScenarioTint(tv_idx as u8)));
+                }
+                tv_ctrls.push(RowCtrl::Switch(
+                    self.taskview_bar_glass,
+                    ActionId::ToggleTaskViewBarGlass,
+                ));
+                let multitasking_rows = vec![SettingRow {
+                    title: "Multitasking Desktops Bar & 3-Finger Switcher",
+                    desc: "Make the Win+Tab Virtual Desktops strip and 3-finger swipe switcher Clear or match your Glass theme",
+                    ctrls: tv_ctrls,
+                }];
+                cy = self.draw_accordion(
+                    &pal,
+                    &mut content_quads,
+                    &mut content_texts,
+                    &mut hits,
+                    14,
+                    content_x,
+                    cy,
+                    content_w,
+                    clip_top,
+                    clip_bot,
+                    "Multitasking & 3-Finger Switcher Glass",
+                    "Task View Desktops Strip · 3-Finger Swipe Left/Right Switcher",
+                    &multitasking_rows,
+                );
             }
 
             PageId::DesktopWidgets => {
