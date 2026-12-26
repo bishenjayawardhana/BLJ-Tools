@@ -168,29 +168,29 @@ fn wave_taper(x: f32, x0: f32, x1: f32) -> f32 {
     smoothstep(0.0, ramp, u) * smoothstep(0.0, ramp, played_w - u)
 }
 
-struct WaveLayerSpec {
-    max_h: f32,
-    quiet_floor: f32,
-    freq1: f32,
-    freq2: f32,
-    drift_ratio: f32,
-    offset1: f32,
-    offset2: f32,
-    alpha: f32,
+pub(crate) struct WaveLayerSpec {
+    pub max_h: f32,
+    pub quiet_floor: f32,
+    pub freq1: f32,
+    pub freq2: f32,
+    pub drift_ratio: f32,
+    pub offset1: f32,
+    pub offset2: f32,
+    pub alpha: f32,
 }
 
-const WAVE_LAYERS: [WaveLayerSpec; 3] = [
+pub(crate) const WAVE_LAYERS: [WaveLayerSpec; 3] = [
     // Layer 1 (Back): Bass — tallest (up to 28 px), widest (2-3 hills), slowest drift
-    WaveLayerSpec { max_h: WAVE_MAX_H, quiet_floor: 0.11, freq1: 2.35, freq2: 2.35 * 0.618_034, drift_ratio: -0.73, offset1: 0.0, offset2: 1.1, alpha: 0.46 },
+    WaveLayerSpec { max_h: WAVE_MAX_H, quiet_floor: 0.11, freq1: 2.35, freq2: 2.35 * 0.618_034, drift_ratio: -0.73, offset1: 0.0, offset2: 1.1, alpha: 0.44 },
     // Layer 2 (Middle): Mids — medium (~21 px), 3-5 hills, medium drift
-    WaveLayerSpec { max_h: 21.0, quiet_floor: 0.12, freq1: 4.10, freq2: 4.10 * 0.618_034, drift_ratio: -0.81, offset1: 0.7, offset2: 2.3, alpha: 0.54 },
+    WaveLayerSpec { max_h: 21.0, quiet_floor: 0.12, freq1: 4.10, freq2: 4.10 * 0.618_034, drift_ratio: -0.81, offset1: 0.7, offset2: 2.3, alpha: 0.50 },
     // Layer 3 (Front): Treble — shortest (~15 px), 5-7 ripples, fastest drift
-    WaveLayerSpec { max_h: 15.0, quiet_floor: 0.13, freq1: 6.20, freq2: 6.20 * 0.618_034, drift_ratio: -0.67, offset1: 1.9, offset2: 3.4, alpha: 0.62 },
+    WaveLayerSpec { max_h: 15.0, quiet_floor: 0.13, freq1: 6.20, freq2: 6.20 * 0.618_034, drift_ratio: -0.67, offset1: 1.9, offset2: 3.4, alpha: 0.58 },
 ];
 
 /// Sample `WAVE_SAMPLES` stack-allocated `(x, height)` points across `[bar_x, playhead_x]`
 /// for layer `layer_idx` (`0..3`), keeping spatial frequencies anchored to `bar_x..bar_x+bar_w`.
-fn sample_wave_layer(
+pub(crate) fn sample_wave_layer(
     bar_x: f32,
     bar_w: f32,
     playhead_x: f32,
@@ -388,14 +388,14 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.p.fill(rect(playhead_x, track_top, unplayed_w, 4.0), 2.0, c.text.alpha(0.24));
     }
 
-    // 3-layer upward-only translucent rounded-hill waveform over 0 .. playhead_x
+    // 3-layer upward-only translucent rounded-hill waveform over 0 .. playhead_x (additive glass bloom)
     let envelope = st.wave.envelope();
     if st.look.animations && envelope > 0.001 && playhead_x > wave_r.x + 2.0 {
         let bands = st.wave.bands();
         let phases = st.wave.phases();
         for layer in 0..3 {
             let pts = sample_wave_layer(wave_r.x, wave_r.w, playhead_x, layer, bands[layer], phases[layer], envelope);
-            ui.p.fill_hills(wave_r.x, playhead_x, baseline_y, WAVE_MAX_H, &pts, colors[layer].alpha(WAVE_LAYERS[layer].alpha));
+            ui.p.fill_hills_additive(wave_r.x, playhead_x, baseline_y, WAVE_MAX_H, &pts, colors[layer].alpha(WAVE_LAYERS[layer].alpha));
         }
     }
 
@@ -405,14 +405,13 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.p.fill(rect(wave_r.x, track_top, played_w, 4.0), 2.0, colors[0]);
     }
 
-    // Crisp glowing rounded playhead cap/pill
+    // Crisp glowing white rounded playhead orb + soft halo
     if t.duration > 0.0 {
         let px = playhead_x.clamp(wave_r.x + 2.0, wave_r.right() - 2.0);
         if st.look.animations && t.playing {
-            ui.p.fill(rect(px - 4.5, baseline_y - 6.5, 9.0, 13.0), 4.5, colors[0].alpha(0.30));
+            ui.p.circle(px, baseline_y, 7.0, colors[0].alpha(0.36));
         }
-        ui.p.fill(rect(px - 2.5, baseline_y - 4.0, 5.0, 8.0), 2.5, colors[0]);
-        ui.p.fill(rect(px - 1.25, baseline_y - 2.5, 2.5, 5.0), 1.25, blj_shell_core::color::Color::WHITE.alpha(0.90));
+        ui.p.circle(px, baseline_y, 4.2, blj_shell_core::color::Color::WHITE);
     }
 
     if t.duration > 0.0 && t.can_seek {

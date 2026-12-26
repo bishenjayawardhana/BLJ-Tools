@@ -649,7 +649,24 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(12.0);
-            f.add(32.0, |ui, r| ui.out.wave = Some((r.center(32.0, 22.0), music_color(st))));
+            f.add(44.0, |ui, r| {
+                let wr = r.center(44.0, 22.0);
+                let baseline_y = wr.bottom() - 2.0;
+                let colors = st.wave.colors();
+                let envelope = st.wave.envelope();
+                if st.look.animations && envelope > 0.001 {
+                    let bands = st.wave.bands();
+                    let phases = st.wave.phases();
+                    for layer in 0..3 {
+                        let mut pts = super::home::sample_wave_layer(wr.x, wr.w, wr.right(), layer, bands[layer], phases[layer], envelope);
+                        for slot in &mut pts {
+                            slot.1 = (slot.1 * 0.62).min(18.0);
+                        }
+                        ui.p.fill_hills_additive(wr.x, wr.right(), baseline_y, 18.0, &pts, colors[layer].alpha(super::home::WAVE_LAYERS[layer].alpha));
+                    }
+                }
+                ui.p.fill(rect(wr.x, baseline_y - 1.0, wr.w, 2.0), 1.0, colors[0].alpha(0.85));
+            });
             f.gap(14.0);
         }
         Pill::Timer => {

@@ -385,6 +385,16 @@ impl<'a> Painter<'a> {
     /// to `[x0, x1]`. `points` are `(x, height)` pairs rising strictly upward from `y_base`.
     /// Uses translucent alpha blending, no sharp cusps, and no stroke outlines (zero per-frame heap churn).
     pub fn fill_hills(&self, x0: f32, x1: f32, y_base: f32, max_h: f32, points: &[(f32, f32)], col: Color) {
+        self.fill_hills_mode(x0, x1, y_base, max_h, points, col, false);
+    }
+
+    /// Same as [`Self::fill_hills`], but uses Direct2D additive blending (`D2D1_PRIMITIVE_BLEND_ADD`)
+    /// so overlapping translucent layers bloom into bright luminous glass intersections.
+    pub fn fill_hills_additive(&self, x0: f32, x1: f32, y_base: f32, max_h: f32, points: &[(f32, f32)], col: Color) {
+        self.fill_hills_mode(x0, x1, y_base, max_h, points, col, true);
+    }
+
+    fn fill_hills_mode(&self, x0: f32, x1: f32, y_base: f32, max_h: f32, points: &[(f32, f32)], col: Color, additive: bool) {
         if col.a <= 0.0 || x1 <= x0 || max_h <= 0.0 || points.len() < 2 {
             return;
         }
@@ -430,7 +440,13 @@ impl<'a> Painter<'a> {
         let clip_r = rect(x0, y_base - max_h - 1.0, x1 - x0, max_h + 1.0);
         unsafe {
             self.dc.PushAxisAlignedClip(&r(clip_r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            if additive {
+                self.dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+            }
             self.dc.FillGeometry(&g, &b, None);
+            if additive {
+                self.dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+            }
             self.dc.PopAxisAlignedClip();
         }
     }

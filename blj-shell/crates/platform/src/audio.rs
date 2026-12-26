@@ -318,8 +318,8 @@ pub fn scale_dynamic(raw: [f32; BANDS], peak_env: &mut f32, dt_secs: f32) -> [f3
     } else {
         1.0 - (-dt / 2.0).exp()
     };
-    *peak_env = (*peak_env + (frame_peak - *peak_env) * alpha).max(0.28);
-    let gain = (0.68 / *peak_env).clamp(0.85, 1.65);
+    *peak_env = (*peak_env + (frame_peak - *peak_env) * alpha).max(0.06);
+    let gain = (0.72 / *peak_env).clamp(0.85, 3.20);
     std::array::from_fn(|i| {
         let v = raw[i].max(0.0);
         if v <= 1e-4 {
@@ -412,7 +412,7 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>, out: &mut [f32; BANDS], started: 
         let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
         let f = c.GetMixFormat()?;
         let (channels, rate, bits) = ((*f).nChannels as usize, (*f).nSamplesPerSec as f32, (*f).wBitsPerSample);
-        let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, f, None);
+        let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 350_000, 0, f, None);
         CoTaskMemFree(Some(f as _));
         r?;
         // The shared mix is always 32-bit float.
@@ -427,7 +427,7 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>, out: &mut [f32; BANDS], started: 
         let mut silent_frames = 0u32;
         let mut last_tick = Instant::now();
         while LISTENING.load(Relaxed) == me {
-            std::thread::sleep(Duration::from_millis(33));
+            std::thread::sleep(Duration::from_millis(16));
             let dt = last_tick.elapsed().as_secs_f32();
             last_tick = Instant::now();
             let mut any = false;
@@ -444,14 +444,14 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>, out: &mut [f32; BANDS], started: 
                 cap.ReleaseBuffer(n)?;
             }
             let raw = if any { bands(&ring, at, rate) } else { [0.0; BANDS] };
-            let audible = any && raw.iter().any(|&v| v > 0.015);
+            let audible = any && raw.iter().any(|&v| v > 0.003);
             let target = if audible {
                 silent_frames = 0;
                 set_source_mode(AudioSourceMode::WasapiLoopback);
                 scale_dynamic(raw, &mut peak_env, dt)
             } else {
                 silent_frames = silent_frames.saturating_add(1);
-                if silent_frames >= 6 {
+                if silent_frames >= 18 {
                     set_source_mode(AudioSourceMode::SmoothNoiseFallback);
                     simulated_bands(started.elapsed().as_secs_f32())
                 } else {

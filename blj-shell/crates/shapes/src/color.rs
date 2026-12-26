@@ -73,7 +73,7 @@ impl Color {
 }
 
 /// Default vivid 3-color waveform palette fallback when album art is missing or monochrome.
-pub const DEFAULT_WAVE_PALETTE: [Color; 3] = [rgb(0x3B82F6), rgb(0xF97316), rgb(0xFACC15)];
+pub const DEFAULT_WAVE_PALETTE: [Color; 3] = [rgb(0x38BDF8), rgb(0xE879F9), rgb(0xFACC15)];
 
 fn hue_distance(a: f32, b: f32) -> f32 {
     let d = (a - b).abs().rem_euclid(360.0);
@@ -110,7 +110,7 @@ fn extract_palette_iter<'a>(iter: impl Iterator<Item = [u8; 4]>) -> [Color; 3] {
         sum[i].1 += c.g * k;
         sum[i].2 += c.b * k;
     }
-    if vivid_pixels == 0 {
+    if vivid_pixels < 8 {
         return DEFAULT_WAVE_PALETTE;
     }
 
@@ -128,7 +128,7 @@ fn extract_palette_iter<'a>(iter: impl Iterator<Item = [u8; 4]>) -> [Color; 3] {
         if w[i] > 0.0 {
             let avg = Color { r: sum[i].0 / w[i], g: sum[i].1 / w[i], b: sum[i].2 / w[i], a: 1.0 };
             let (h, s, l) = avg.hsl();
-            let col = readable(Color::from_hsl(h, s.clamp(0.60, 0.92), l.clamp(0.48, 0.68)));
+            let col = readable(Color::from_hsl(h, s.clamp(0.76, 0.96), l.clamp(0.56, 0.72)));
             let (vh, vs, vl) = col.hsl();
             buckets[bucket_len] = Bucket { col, h: vh, s: vs, l: vl, w: w[i] };
             bucket_len += 1;

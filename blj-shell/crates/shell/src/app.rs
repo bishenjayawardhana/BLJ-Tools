@@ -516,7 +516,9 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && (home || self.screens.iter().any(|s| s.has_wave()));
+        let pill_media = matches!(self.st.pill(), Pill::Media);
+        let need_wave = self.visible && !self.game && self.st.track.is_some() && ((home && self.st.cfg.home.media) || pill_media);
+        let dance = need_wave && playing && !self.motion.reduced;
         if dance != self.listening {
             self.listening = dance;
             if dance {
@@ -528,7 +530,7 @@ impl App {
                 }
             }
         }
-        if self.visible && !self.game && home && self.st.cfg.home.media && self.st.track.is_some() && self.st.wave.is_animating(playing, self.motion.reduced) {
+        if need_wave && self.st.wave.is_animating(playing, self.motion.reduced) {
             if !self.waiting(Tick::Wave) {
                 self.wave_at = Instant::now();
                 self.after(Tick::Wave, 16);
@@ -693,7 +695,8 @@ impl App {
             Tick::TrayMenu => self.tray_foreground(true),
             Tick::Wave => {
                 let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
-                if !self.visible || self.game || !home || !self.st.cfg.home.media || self.st.track.is_none() {
+                let pill_media = matches!(self.st.pill(), Pill::Media);
+                if !self.visible || self.game || !((home && self.st.cfg.home.media) || pill_media) || self.st.track.is_none() {
                     return;
                 }
                 let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -702,7 +705,12 @@ impl App {
                 let palette = media::track_palette(self.st.track.as_ref());
                 let key = track_key(self.st.track.as_ref());
                 self.st.wave.step(playing, &self.st.levels, palette, &key, self.motion.reduced, dt_secs);
-                self.dirty |= topic::WAVE;
+                if home && self.st.cfg.home.media {
+                    self.dirty |= topic::WAVE;
+                }
+                if pill_media {
+                    self.dirty |= topic::PILL;
+                }
                 if self.st.wave.is_animating(playing, self.motion.reduced) {
                     self.after(Tick::Wave, 16);
                 }
@@ -919,15 +927,21 @@ impl App {
                     s.levels(&v, Duration::from_millis(60));
                 }
                 let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+                let pill_media = matches!(self.st.pill(), Pill::Media);
                 let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
-                if self.visible && !self.game && home && self.st.cfg.home.media && self.st.track.is_some() && playing && !self.motion.reduced {
+                if self.visible && !self.game && ((home && self.st.cfg.home.media) || pill_media) && self.st.track.is_some() && playing && !self.motion.reduced {
                     let woke = self.st.wave.wake_on_audio(&v);
                     if self.st.wave.is_animating(playing, self.motion.reduced) && !self.waiting(Tick::Wave) {
                         if woke {
                             let palette = media::track_palette(self.st.track.as_ref());
                             let key = track_key(self.st.track.as_ref());
                             self.st.wave.step(playing, &self.st.levels, palette, &key, self.motion.reduced, 0.016);
-                            self.dirty |= topic::WAVE;
+                            if home && self.st.cfg.home.media {
+                                self.dirty |= topic::WAVE;
+                            }
+                            if pill_media {
+                                self.dirty |= topic::PILL;
+                            }
                         }
                         self.wave_at = Instant::now();
                         self.after(Tick::Wave, 16);
