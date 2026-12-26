@@ -252,6 +252,7 @@ impl App {
         wins::set_genie_enabled(cfg.look.genie_animation);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
+        st.user_avatar = util::user_picture();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));

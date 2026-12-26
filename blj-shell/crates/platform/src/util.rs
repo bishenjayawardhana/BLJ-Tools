@@ -68,6 +68,15 @@ pub fn reg_u32(root: HKEY, path: &str, name: &str) -> Option<u32> {
     let (mut v, mut n) = (0u32, 4u32);
     unsafe { RegGetValueW(root, &HSTRING::from(path), &HSTRING::from(name), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) }.is_ok().then_some(v)
 }
+pub fn reg_str(root: HKEY, path: &str, name: &str) -> Option<String> {
+    let bytes = reg_bytes(root, path, name)?;
+    if bytes.len() < 2 {
+        return None;
+    }
+    let words: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let s = text(&words);
+    (!s.is_empty()).then_some(s)
+}
 pub fn reg_bytes(root: HKEY, path: &str, name: &str) -> Option<Vec<u8>> {
     let (path, name) = (HSTRING::from(path), HSTRING::from(name));
     unsafe {
@@ -299,6 +308,85 @@ pub fn user_name() -> String {
         }
     }
     std::env::var("USERNAME").unwrap_or_default()
+}
+
+fn format_sid(raw: &[u8]) -> Option<String> {
+    if raw.len() < 8 {
+        return None;
+    }
+    let rev = raw[0];
+    let sub_count = raw[1] as usize;
+    if raw.len() < 8 + sub_count * 4 {
+        return None;
+    }
+    let mut auth = 0u64;
+    for &b in &raw[2..8] {
+        auth = (auth << 8) | b as u64;
+    }
+    let mut out = format!("S-{rev}-{auth}");
+    for chunk in raw[8..8 + sub_count * 4].chunks_exact(4) {
+        let sub = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        out.push('-');
+        out.push_str(&sub.to_string());
+    }
+    Some(out)
+}
+
+fn current_user_sid() -> Option<String> {
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    unsafe {
+        let mut tok = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).ok()?;
+        let mut len = 0u32;
+        let _ = GetTokenInformation(tok, TokenUser, None, 0, &mut len);
+        if len == 0 {
+            let _ = CloseHandle(tok);
+            return None;
+        }
+        let mut buf = vec![0u8; len as usize];
+        let ok = GetTokenInformation(tok, TokenUser, Some(buf.as_mut_ptr() as _), len, &mut len).is_ok();
+        let _ = CloseHandle(tok);
+        if !ok {
+            return None;
+        }
+        let tu = &*(buf.as_ptr() as *const TOKEN_USER);
+        let sid_ptr = tu.User.Sid.0 as *const u8;
+        if sid_ptr.is_null() {
+            return None;
+        }
+        let sub_count = *sid_ptr.add(1) as usize;
+        let raw = std::slice::from_raw_parts(sid_ptr, 8 + sub_count * 4);
+        format_sid(raw)
+    }
+}
+
+/// Path to the current Windows user's account picture, if available.
+pub fn user_picture() -> Option<String> {
+    let base = "Software\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users";
+    let mut sids = Vec::new();
+    if let Some(sid) = current_user_sid() {
+        sids.push(sid);
+    }
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for k in reg_keys(root, base) {
+            if !sids.iter().any(|s| s.eq_ignore_ascii_case(&k)) {
+                sids.push(k);
+            }
+        }
+    }
+    for sid in &sids {
+        let key = format!("{base}\\{sid}");
+        for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            for val in ["Image96", "Image192", "Image64", "Image48", "Image240", "Image448", "Image40"] {
+                if let Some(path) = reg_str(root, &key, val) {
+                    if std::path::Path::new(&path).is_file() {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 pub mod session {
