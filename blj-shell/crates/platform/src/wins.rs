@@ -1035,6 +1035,30 @@ pub fn is_fullscreen_on(mon: &crate::util::Monitor) -> bool {
     }
 }
 
+/// Returns `true` when `h` is a visible, non-minimized, non-cloaked, non-excluded,
+/// non-BLJ maximized (`IsZoomed`) window whose primary monitor is `mon_id`.
+pub fn is_maximized_on(h: isize, mon_id: isize) -> bool {
+    if h == 0 || mon_id == 0 {
+        return false;
+    }
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(w, Some(&mut pid));
+        if pid == GetCurrentProcessId() || is_excluded_class(&class(w)) {
+            return false;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        if overlay_style(ex) {
+            return false;
+        }
+        MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize == mon_id && IsZoomed(w).as_bool()
+    }
+}
+
 /// Clamps a non-fullscreen, non-minimized window out of the reserved bar strip so floating
 /// windows cannot overlap or hide behind the bar when `reserve_space` is active.
 pub fn clamp_out_of_bar(h: isize, mon: &crate::util::Monitor, top: bool, strip_px: i32) {

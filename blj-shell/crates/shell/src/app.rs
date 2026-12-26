@@ -188,8 +188,9 @@ pub struct App {
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
     // The world outside.
-    /// Screens covered by something that is full screen, and those where a window reaches the bar.
+    /// Screens covered by a fullscreen or (in `Hide::Covered`) maximized window, plus true-fullscreen-only screens.
     pub covered: Vec<isize>,
+    pub fullscreen_covered: Vec<isize>,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -307,6 +308,7 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
+            fullscreen_covered: vec![],
             reached: vec![],
             revealed: None,
             game: false,
@@ -606,7 +608,7 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.fullscreen_covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -1476,17 +1478,25 @@ impl App {
     /// Step aside on screens where something covers everything; let go of the keys during games.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
+        let mut fullscreen_covered: Vec<isize> = vec![];
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
+        let smart_hide = self.st.cfg.bar.hide == Hide::Covered;
         for s in &self.screens {
-            // Smart Hide (`Hide::Covered`) hides ONLY for true fullscreen apps, never floating/maximized windows.
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if os::wins::is_fullscreen_on(&s.m) || [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            let is_full = os::wins::is_fullscreen_on(&s.m)
+                || [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id));
+            if is_full {
+                fullscreen_covered.push(s.m.id);
+                covered.push(s.m.id);
+            } else if smart_hide
+                && [Some(front), top].into_iter().flatten().any(|h| wins::is_maximized_on(h, s.m.id))
+            {
                 covered.push(s.m.id);
             }
         }
-        let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
+        let game = self.st.cfg.games.step_aside && !fullscreen_covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
             wins::fullscreen(front).is_some() && known || wins::game_running()
@@ -1506,7 +1516,7 @@ impl App {
         }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let near = !fullscreen_covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
@@ -1514,6 +1524,7 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
+        self.fullscreen_covered = fullscreen_covered;
         self.covered = covered;
         self.aside();
     }
@@ -1521,12 +1532,13 @@ impl App {
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
+            let true_full = self.fullscreen_covered.contains(&id);
             let full = self.covered.contains(&id);
-            self.screens[n].keep_off(&self.st, full);
+            self.screens[n].keep_off(&self.st, true_full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if away && !true_full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
@@ -1543,7 +1555,7 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: pointed || shot || self.news(true_full),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);

@@ -371,7 +371,7 @@ impl TextState {
         height: u32,
     ) -> Self {
         let mut db = glyphon::cosmic_text::fontdb::Database::new();
-        for name in ["segoeui.ttf", "segoeuib.ttf"] {
+        for name in ["segoeui.ttf", "segoeuib.ttf", "segoesc.ttf", "segoescb.ttf"] {
             let p = PathBuf::from(r"C:\Windows\Fonts").join(name);
             if p.is_file() {
                 let _ = db.load_font_file(p);
@@ -3661,16 +3661,6 @@ if ($pins.Count -gt 0) {
                                 ActionId::ToggleStatsWidget,
                             ),
                         ],
-                    },
-                    SettingRow {
-                        title: "Floating Dock Bar (Optional)",
-                        desc: "Launch macOS-style optical Liquid Glass app dock & Alt+Space launcher",
-                        ctrls: vec![RowCtrl::Btn(
-                            "Launch Dock",
-                            true,
-                            false,
-                            ActionId::LaunchFloatingDock,
-                        )],
                     },
                     SettingRow {
                         title: "Classic Desktop Right-Click Context Menu",
