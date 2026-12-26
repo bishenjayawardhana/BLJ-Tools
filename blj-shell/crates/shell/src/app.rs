@@ -998,6 +998,21 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::Minimized(h)) => {
+                if wins::genie_enabled() {
+                    if let Some(id) = st.owner.get(&h).cloned() {
+                        let win_mon = st.wins.iter().find(|w| w.hwnd == h).map(|w| w.monitor).unwrap_or(st.main);
+                        let phys_icon = self
+                            .screen(win_mon)
+                            .and_then(|s| s.app_icon_rect(&id))
+                            .or_else(|| self.screens.iter().find_map(|s| s.app_icon_rect(&id)));
+                        if let Some(icon) = phys_icon {
+                            wins::minimize_external_to(h, icon);
+                        }
+                    }
+                }
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Taskbar) => {

@@ -196,8 +196,28 @@ extern "system" {
 struct WindowSnap {
     w: i32,
     h: i32,
+    rect: Rect,
     bgra: Vec<u8>,
     at: Instant,
+}
+
+fn recent_genie_min() -> &'static Mutex<HashMap<isize, Instant>> {
+    static MAP: OnceLock<Mutex<HashMap<isize, Instant>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn mark_genie_min(h: isize) {
+    if let Ok(mut m) = recent_genie_min().lock() {
+        m.retain(|_, t| t.elapsed() < Duration::from_secs(2));
+        m.insert(h, Instant::now());
+    }
+}
+
+fn was_recent_genie_min(h: isize) -> bool {
+    recent_genie_min()
+        .lock()
+        .ok()
+        .is_some_and(|m| m.get(&h).is_some_and(|t| t.elapsed() < Duration::from_millis(600)))
 }
 
 const MAX_SNAP_DIM: i32 = 480;
@@ -327,7 +347,9 @@ unsafe fn capture_window_bgra(w: HWND, width: i32, height: i32) -> Option<Window
     for px in bgra.chunks_exact_mut(4) {
         px[3] = 255;
     }
-    Some(WindowSnap { w: tw, h: th, bgra, at: Instant::now() })
+    let mut wr = RECT::default();
+    let _ = GetWindowRect(w, &mut wr);
+    Some(WindowSnap { w: tw, h: th, rect: from(wr), bgra, at: Instant::now() })
 }
 
 unsafe fn window_hicon(w: HWND) -> (HICON, bool) {
@@ -451,7 +473,7 @@ unsafe fn synthesize_restore_card(w: HWND, target: Rect) -> Option<WindowSnap> {
     SelectObject(mem, old);
     let _ = DeleteDC(mem);
     let _ = DeleteObject(dib.into());
-    Some(WindowSnap { w: cw, h: ch, bgra, at: Instant::now() })
+    Some(WindowSnap { w: cw, h: ch, rect: target, bgra, at: Instant::now() })
 }
 
 /// Smooth macOS-style Lamp/Genie curve interpolation.
@@ -830,6 +852,7 @@ pub fn minimize_to_with(h: isize, icon: Rect, genie: bool) {
         let ww = (wr.right - wr.left).max(1);
         let wh = (wr.bottom - wr.top).max(1);
         let snap = capture_window_bgra(w, ww, wh);
+        mark_genie_min(h);
         set_dwm_u32(w, DWMWA_TRANSITIONS_FORCEDISABLED, 1);
         minimize(h);
         if let Some(s) = snap {
@@ -847,6 +870,27 @@ pub fn minimize_to_with(h: isize, icon: Rect, genie: bool) {
 
 pub fn minimize_to(h: isize, icon: Rect) {
     minimize_to_with(h, icon, genie_enabled());
+}
+
+/// Plays the Genie minimize animation when a window was minimized externally (e.g. its title-bar `_` button).
+pub fn minimize_external_to(h: isize, icon: Rect) {
+    if !genie_enabled() || icon.w <= 0.0 || icon.h <= 0.0 {
+        return;
+    }
+    let cached = snap_cache().lock().ok().and_then(|m| m.get(&h).cloned());
+    let snap = cached.or_else(|| unsafe {
+        let w = hwnd(h);
+        let target = target_restore_rect(w)?;
+        synthesize_restore_card(w, target)
+    });
+    if let Some(s) = snap {
+        let start = s.rect;
+        if start.w > 0.0 && start.h > 0.0 {
+            std::thread::spawn(move || {
+                animate_genie(s, start, icon, None);
+            });
+        }
+    }
 }
 pub fn close(h: isize) {
     unsafe {
@@ -1065,6 +1109,8 @@ pub fn listed_game(exe: &str) -> bool {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
+    /// A window was minimized externally (e.g. via its title-bar minimize button).
+    Minimized(isize),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
@@ -1180,10 +1226,12 @@ pub fn watch(post: Post<Change>) {
                 Change::Foreground
             }
             EVENT_SYSTEM_MINIMIZESTART => {
-                if genie_enabled() {
-                    let _ = snap_worker().send(id(h));
+                let wh = id(h);
+                if genie_enabled() && !was_recent_genie_min(wh) {
+                    Change::Minimized(wh)
+                } else {
+                    Change::List
                 }
-                Change::List
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,

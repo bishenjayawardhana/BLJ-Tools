@@ -609,6 +609,14 @@ impl Overlay {
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
+    /// Physical screen pixel rect for an app button in `Island::Apps`.
+    pub fn app_icon_rect(&self, id: &str) -> Option<Rect> {
+        let s = self.surface(Slot::Bar(Island::Apps))?;
+        let spot = s.page.out.spots.iter().find(|sp| matches!(&sp.act, Act::App(a) if a == id))?;
+        let r = spot.r.offset(s.rect.x, s.rect.y);
+        let sc = self.scale;
+        Some(blj_shell_core::rect(self.m.x as f32 + r.x * sc, self.m.y as f32 + r.y * sc, r.w * sc, r.h * sc))
+    }
 
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
