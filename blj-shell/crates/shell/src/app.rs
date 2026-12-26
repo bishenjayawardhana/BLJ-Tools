@@ -142,6 +142,8 @@ pub struct Run {
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
+    /// Open the unified Settings window immediately on startup.
+    pub open_settings: bool,
 }
 
 pub struct App {
@@ -174,6 +176,8 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    pub hwheel_acc: i32,
+    pub hwheel_at: Option<Instant>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub sound_ready: bool,
@@ -297,6 +301,8 @@ impl App {
             last: (0, 0),
             switch_cursor: None,
             turned: 0,
+            hwheel_acc: 0,
+            hwheel_at: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             sound_ready: false,
@@ -351,7 +357,9 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
-        if !a.st.cfg.general.welcomed && !run.hands_off {
+        if run.open_settings && !run.hands_off {
+            a.open(What::Settings(Page::General), None, None);
+        } else if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
         Ok(a)
@@ -1199,7 +1207,7 @@ impl App {
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
-                let accent = accent.unwrap_or(blj_shell_core::color::rgb(0x7aa2f7));
+                let accent = accent.unwrap_or(blj_shell_core::color::rgb(0x9D7AFF));
                 let glass = !self.walls.is_empty();
                 if accent != st.accent || glass {
                     st.accent = accent;
@@ -1214,6 +1222,9 @@ impl App {
             }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
+            }),
+            Msg::ChosenFont(path) => self.set(move |c| {
+                c.look.font = path.clone();
             }),
             Msg::Picked(p) => self.picked(p),
             Msg::ShareFiles(files) => {
@@ -1491,7 +1502,14 @@ impl App {
                 fullscreen_covered.push(s.m.id);
                 covered.push(s.m.id);
             } else if smart_hide
-                && [Some(front), top].into_iter().flatten().any(|h| wins::is_maximized_on(h, s.m.id))
+                && [Some(front), top].into_iter().flatten().any(|h| {
+                    if wins::is_maximized_on(h, s.m.id) {
+                        wins::expand_maximized_to_monitor(h, &s.m);
+                        true
+                    } else {
+                        false
+                    }
+                })
             {
                 covered.push(s.m.id);
             }
@@ -1756,8 +1774,14 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                self.st.toolbox = crate::toolbox::ToolboxState::load();
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::BrandName, &self.st.toolbox.app_brand_name),
+                    (Field::Font, &c.look.font),
+                    (Field::Github, &c.feeds.github),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();

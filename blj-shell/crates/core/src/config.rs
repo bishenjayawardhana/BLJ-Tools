@@ -256,6 +256,7 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    pub media_switch_arrows: bool,
     #[serde(default = "default_spotify_playlists")]
     pub spotify_playlists: Vec<(String, String)>,
 }
@@ -358,7 +359,7 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
-            accent: String::new(),
+            accent: "#9D7AFF".into(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
@@ -404,6 +405,7 @@ impl Default for Home {
             notifications: true,
             calendar: false,
             focus_minutes: 25,
+            media_switch_arrows: false,
             spotify_playlists: default_spotify_playlists(),
         }
     }

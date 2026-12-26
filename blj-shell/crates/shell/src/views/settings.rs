@@ -1,13 +1,11 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
 use blj_shell_core::config::*;
 use blj_shell_core::date::minutes;
-use blj_shell_core::i18n::{plural, tr};
+use blj_shell_core::i18n::tr;
 use blj_shell_core::release::Version;
-use blj_shell_core::usage::seats;
 use blj_shell_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -22,11 +20,12 @@ fn page(p: Page) -> (char, &'static str) {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Widgets => (g::PICTURE, "Desktop Widgets"),
+        Page::Multitasking => (g::WINDOW, "Multitasking Glass"),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
-        Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -41,7 +40,17 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(8.0);
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
-    ui.text(blj_shell_core::APP, top, 15.0, 600, c.text);
+    if ui.st.toolbox.cursive_brand_monogram {
+        let init = ui.st.toolbox.initials();
+        let iw = (init.len() as f32 * 14.0).clamp(24.0, 48.0);
+        ui.cursive(&init, top.cut_left(iw), 20.0, c.accent);
+        top.cut_left(4.0);
+        let rest = ui.st.toolbox.display_brand();
+        let label = rest.strip_prefix(&init).map(str::trim_start).filter(|s| !s.is_empty()).unwrap_or(rest);
+        ui.text(label, top, 14.0, 600, c.text);
+    } else {
+        ui.text(ui.st.toolbox.display_brand(), top, 15.0, 600, c.text);
+    }
     nav.cut_top(6.0);
     for x in Page::ALL {
         let r = nav.cut_top(40.0).inset(0.0, 1.5);
@@ -151,6 +160,19 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    fn toolbox_toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut crate::toolbox::ToolboxState)) {
+        self.switch(title, sub, on, Act::Toolbox(Rc::new(f)));
+    }
+    fn toolbox_pick(&mut self, title: &str, sub: &str, items: &[(&str, bool, Rc<dyn Fn(&mut crate::toolbox::ToolboxState)>)]) {
+        let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
+        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let Some(q) = self.row(title, sub, w) else { return };
+        let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
+        let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Toolbox(f.clone()))).collect();
+        let from = self.ui.out.spots.len();
+        self.ui.segments(r, &v);
+        self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -199,6 +221,15 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.section("Branding");
+            l.field("Software name", "Shown in the sidebar header and monogram", Field::BrandName, "BLJ Tools");
+            let initials = st.toolbox.initials();
+            l.toolbox_toggle(
+                "Cursive monogram",
+                &format!("Initials: {initials}"),
+                st.toolbox.cursive_brand_monogram,
+                |t| t.cursive_brand_monogram ^= true,
+            );
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -213,6 +244,17 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
             accent(l);
+            let active_font = l
+                .ui
+                .p
+                .shared()
+                .custom_font_name()
+                .or_else(|| (!cfg.look.font.is_empty()).then(|| cfg.look.font.clone()))
+                .unwrap_or_else(|| "Default (Segoe UI Variable)".into());
+            l.button("App & Shell Font", &active_font, "Browse Font (.ttf)", Act::ChooseFont);
+            if !cfg.look.font.is_empty() {
+                l.button("Reset custom font", "Restore the default system font", "Reset", Act::Set(Rc::new(|c| c.look.font.clear())));
+            }
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -252,7 +294,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray && (*i != Island::Ai || cfg.bar.order.contains(i))) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
@@ -276,9 +318,76 @@ fn rows(l: &mut List, p: Page) {
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
         }
+        Page::Widgets => {
+            let tb = &st.toolbox;
+            l.section("Desktop Widgets");
+            l.toolbox_toggle(
+                "Native Clock Widget",
+                "Floating glass clock widget on the desktop",
+                tb.clock_widget_enabled,
+                |t| t.clock_widget_enabled ^= true,
+            );
+            let style = tb.clock_widget_style;
+            l.toolbox_pick(
+                "Clock style",
+                "",
+                &[
+                    ("Minimal", style == 0, Rc::new(|t: &mut crate::toolbox::ToolboxState| t.clock_widget_style = 0)),
+                    ("Neon", style == 1, Rc::new(|t: &mut crate::toolbox::ToolboxState| t.clock_widget_style = 1)),
+                    ("Classic", style == 2, Rc::new(|t: &mut crate::toolbox::ToolboxState| t.clock_widget_style = 2)),
+                ],
+            );
+            l.toolbox_toggle(
+                "System Overview HUD",
+                "Floating CPU, RAM, GPU, Network, Disk & Battery card",
+                tb.stats_widget_enabled,
+                |t| t.stats_widget_enabled ^= true,
+            );
+            l.section("Live Wallpaper & Desktop");
+            l.toolbox_toggle(
+                "Auto-pause wallpaper",
+                "Pauses video wallpaper when a fullscreen app or game runs",
+                tb.wallpaper_auto_pause,
+                |t| t.wallpaper_auto_pause ^= true,
+            );
+            if let Some(ref p) = tb.live_wallpaper_path {
+                l.button(
+                    "Active live wallpaper",
+                    p,
+                    tr("Clear"),
+                    Act::Toolbox(Rc::new(|t| t.live_wallpaper_path = None)),
+                );
+            } else {
+                l.row("Live wallpaper", "No video selected (configure via tray host)", 0.0);
+            }
+            l.toolbox_toggle(
+                "Double-click desktop to hide icons",
+                "Double-click empty desktop space to toggle all desktop icons",
+                tb.double_click_desktop_hide,
+                |t| t.double_click_desktop_hide ^= true,
+            );
+        }
+        Page::Multitasking => {
+            let tb = &st.toolbox;
+            l.section("Win11 XAML Visual Tree Glass");
+            l.toolbox_toggle(
+                "Virtual Desktops & 3-Finger Switcher Glass",
+                "Applies clear Liquid Glass styling to Task View & 3-finger switcher via blj_xaml_tap.dll",
+                tb.taskview_bar_glass,
+                |t| t.taskview_bar_glass ^= true,
+            );
+            l.toolbox_toggle(
+                "System Tray Overflow Glass",
+                "Applies Liquid Glass styling to the Windows 11 tray overflow flyout",
+                tb.tray_overflow_glass,
+                |t| t.tray_overflow_glass ^= true,
+            );
+            l.note("Changes sync immediately with the BLJ Tools background host.");
+        }
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
+            l.toggle("Media switch arrows", "Show subtle < > arrows on the media card (2-finger swipe always works)", cfg.home.media_switch_arrows, |c| c.home.media_switch_arrows ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
@@ -308,12 +417,6 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; "4 s" => 4, "6 s" => 6, "10 s" => 10, "20 s" => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-            l.section("T3 Code");
-            l.pick(
-                tr("Agents"),
-                if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
-                picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
-            );
             l.section(tr("From other programs"));
             for id in &cfg.alerts.muted {
                 let k = id.clone();
@@ -355,62 +458,6 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
-        }
-        Page::Ai => {
-            l.section(tr("Where the numbers come from"));
-            match st.found.t3 {
-                Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
-                    l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
-                }
-                None => {
-                    l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
-                }
-            }
-            if st.claude_ready {
-                l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
-            } else {
-                l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
-            }
-            l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
-            for (i, s) in cfg.ai.sources.iter().enumerate() {
-                let name = if s.starts_with("https://") { short_url(s) } else { blj_shell_platform::util::file_stem(s) };
-                let sub = match st.found.own.get(i) {
-                    Some(0) => tr("No limits in there").to_string(),
-                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]),
-                    None => String::new(),
-                };
-                let gone = s.clone();
-                l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
-            }
-            l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
-            l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
-            if !st.accounts.is_empty() {
-                l.section(tr("Accounts"));
-                for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-                    let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
-                    let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
-                    let to = |s: Seat| -> Change {
-                        let id = p.id.clone();
-                        Rc::new(move |c: &mut Config| {
-                            c.ai.accounts.insert(id.clone(), s);
-                        })
-                    };
-                    l.pick(&p.name, &sub, &[(tr("On the bar"), Seat::Bar), (tr("In the panel"), Seat::Panel), (tr("Hidden"), Seat::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
-                }
-            }
-            l.section(tr("On the bar"));
-            l.pick(
-                tr("How much to show"),
-                tr("A click always shows everything"),
-                picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Numbers") => Detail::Numbers, tr("Names too") => Detail::Names),
-            );
-            l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
-            l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-            let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
-            l.section(tr("Notifications"));
-            l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
         Page::Feeds => {
             l.section(tr("Weather"));
@@ -463,21 +510,35 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.section("Feature RAM Breakdown");
+            let (shell_mb, host_mb) = crate::toolbox::ram_breakdown();
+            l.row(
+                "BLJ Glass Shell",
+                &format!("{shell_mb:.1} MB working set (bar, panels, unified settings)"),
+                0.0,
+            );
+            l.row(
+                "BLJ Tools Background Host",
+                &format!("{host_mb:.1} MB working set (widgets, XAML tap, tray)"),
+                0.0,
+            );
+            l.row(
+                "Total Suite RAM",
+                &format!("{:.1} MB combined", shell_mb + host_mb),
+                0.0,
+            );
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }
 }
 
-/// Limits from anywhere, in the format of `usage::own`.
-const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
-
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
+    let Some(q) = l.row(tr("Accent"), "Lavender purple is the BLJ signature", 321.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let choices = ["", "windows", "#9D7AFF", "#8B5CF6", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);

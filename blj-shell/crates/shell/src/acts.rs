@@ -112,6 +112,7 @@ impl App {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
             }
+            Act::ChooseFont => jobs::choose_font(&self.link),
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
             }),
@@ -406,6 +407,11 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
+            Act::Toolbox(f) => {
+                f(&mut self.st.toolbox);
+                self.st.toolbox.save();
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -713,7 +719,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::BrandName | Field::Font | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -722,6 +728,11 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::BrandName => {
+                self.st.toolbox.app_brand_name = if t.is_empty() { "BLJ Tools".into() } else { t };
+                self.st.toolbox.save();
+                self.dirty |= topic::VIEW;
+            }
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.

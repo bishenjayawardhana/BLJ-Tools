@@ -220,6 +220,9 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn text(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
         self.p.text(s, r, Self::style(size, weight, color, Align::Left));
     }
+    pub fn cursive(&self, s: &str, r: Rect, size: f32, color: Color) {
+        self.p.cursive(s, r, size, color);
+    }
     pub fn center(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
         self.p.text(s, r, Self::style(size, weight, color, Align::Center));
     }

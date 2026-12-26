@@ -16,6 +16,7 @@ mod search;
 mod state;
 mod surface;
 mod take;
+mod toolbox;
 mod ui;
 mod uia;
 mod update;
@@ -29,6 +30,7 @@ use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "blj-shell [option]
   (nothing)     start, or open the settings of the running copy
+  --settings    start and open the unified settings window
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
@@ -56,7 +58,7 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     blj_shell_core::i18n::set_polish(util::system_look().polish);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" | "--settings" => run(first == "--try", first == "--settings"),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -86,7 +88,7 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+fn run(trial: bool, open_settings: bool) {
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -98,7 +100,7 @@ fn run(trial: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("BLJ_GLASS_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("BLJ_GLASS_TEST").is_some(), screens };
+    let how = app::Run { trial, hands_off: var("BLJ_GLASS_TEST").is_some(), screens, open_settings };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);

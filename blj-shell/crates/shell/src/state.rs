@@ -96,17 +96,31 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Widgets,
+    Multitasking,
     Home,
     Search,
     Alerts,
     Keys,
-    Ai,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Widgets,
+        Page::Multitasking,
+        Page::Home,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,6 +144,7 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
+    BrandName,
     Font,
     Filter,
     /// The search in what was copied.
@@ -177,6 +192,7 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
+    ChooseFont,
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),
@@ -235,6 +251,7 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    Toolbox(Rc<dyn Fn(&mut crate::toolbox::ToolboxState)>),
     Autostart(bool),
     ClaudeSetup,
     /// Ask for a new version now.
@@ -648,6 +665,7 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    pub toolbox: crate::toolbox::ToolboxState,
     pub autostart: bool,
 }
 
@@ -743,6 +761,7 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            toolbox: crate::toolbox::ToolboxState::load(),
             autostart: false,
         }
     }

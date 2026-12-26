@@ -37,8 +37,12 @@ pub struct TextStyle {
 type Key = (u32, u16, Align, bool, bool);
 
 /// Fonts; the same for every device.
+const GREAT_VIBES_TTF: &[u8] = include_bytes!("../../../../assets/GreatVibes-Regular.ttf");
+
 pub struct Shared {
     dwrite: IDWriteFactory,
+    cursive_collection: Option<IDWriteFontCollection>,
+    custom_font: RefCell<Option<(IDWriteFontCollection, HSTRING)>>,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
     round: ID2D1StrokeStyle,
@@ -50,15 +54,45 @@ pub struct Shared {
 /// The size of a line of text, by its text, size and weight.
 type Widths = HashMap<(String, u32, u16), (f32, f32)>;
 
+fn load_in_memory_collection(dwrite: &IDWriteFactory, bytes: &[u8]) -> Option<(IDWriteFontCollection, HSTRING)> {
+    unsafe {
+        let f5: IDWriteFactory5 = dwrite.cast().ok()?;
+        let loader = f5.CreateInMemoryFontFileLoader().ok()?;
+        f5.RegisterFontFileLoader(&loader).ok()?;
+        let file = loader
+            .CreateInMemoryFontFileReference(dwrite, bytes.as_ptr() as _, bytes.len() as u32, None)
+            .ok()?;
+        let builder = f5.CreateFontSetBuilder().ok()?;
+        builder.AddFontFile(&file).ok()?;
+        let set = builder.CreateFontSet().ok()?;
+        let col1 = f5.CreateFontCollectionFromFontSet(&set).ok()?;
+        let col: IDWriteFontCollection = col1.cast().ok()?;
+        let fam_name = col
+            .GetFontFamily(0)
+            .ok()
+            .and_then(|fam| fam.GetFamilyNames().ok())
+            .and_then(|names| {
+                let len = names.GetStringLength(0).ok()? as usize;
+                let mut buf = vec![0u16; len + 1];
+                names.GetString(0, &mut buf).ok()?;
+                Some(HSTRING::from(String::from_utf16_lossy(&buf[..len])))
+            })?;
+        Some((col, fam_name))
+    }
+}
+
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
         unsafe {
             let cap = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 1.0, ..Default::default() };
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let cursive_collection = load_in_memory_collection(&dwrite, GREAT_VIBES_TTF).map(|(c, _)| c);
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             Ok(Self {
                 dwrite,
+                cursive_collection,
+                custom_font: RefCell::new(None),
                 tabular,
                 widths: Default::default(),
                 formats: Default::default(),
@@ -67,12 +101,26 @@ impl Shared {
             })
         }
     }
-    /// Empty name: the system's own typeface.
+    /// Empty name: the system's own typeface. Also supports a `.ttf`/`.otf` file path.
     pub fn set_family(&self, name: &str) {
+        if !name.is_empty() && std::path::Path::new(name).is_file() {
+            if let Ok(bytes) = std::fs::read(name) {
+                if let Some((col, fam)) = load_in_memory_collection(&self.dwrite, &bytes) {
+                    *self.custom_font.borrow_mut() = Some((col, fam));
+                    self.formats.borrow_mut().clear();
+                    self.widths.borrow_mut().clear();
+                    return;
+                }
+            }
+        }
+        *self.custom_font.borrow_mut() = None;
         let sys = name.is_empty() || !self.has_family(name);
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+    }
+    pub fn custom_font_name(&self) -> Option<String> {
+        self.custom_font.borrow().as_ref().map(|(_, f)| f.to_string_lossy())
     }
     pub fn has_family(&self, name: &str) -> bool {
         unsafe {
@@ -87,15 +135,20 @@ impl Shared {
             return Ok(f.clone());
         }
         unsafe {
+            let custom = if !icon { self.custom_font.borrow().clone() } else { None };
             let fam = self.family.borrow();
-            let name = if icon {
-                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
-            } else if size >= 18.0 {
-                fam.1.clone()
+            let f = if let Some((ref col, ref name)) = custom {
+                self.dwrite.CreateTextFormat(name, Some(col), DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?
             } else {
-                fam.0.clone()
+                let name = if icon {
+                    HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+                } else if size >= 18.0 {
+                    fam.1.clone()
+                } else {
+                    fam.0.clone()
+                };
+                self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?
             };
-            let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -478,6 +531,35 @@ impl<'a> Painter<'a> {
             let Ok(l) = sh.dwrite.CreateTextLayout(utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+    /// Renders text using the embedded `Great Vibes` handmade cursive font.
+    pub fn cursive(&self, s: &str, a: Rect, size: f32, color: Color) {
+        if s.is_empty() || a.w <= 0.0 || !self.sees(a) {
+            return;
+        }
+        let Some(b) = self.brush(color) else { return };
+        unsafe {
+            let sh = &self.gfx.shared;
+            let col = sh.cursive_collection.as_ref();
+            let fam = if col.is_some() { w!("Great Vibes") } else { w!("Segoe Script") };
+            let Ok(f) = sh.dwrite.CreateTextFormat(
+                fam,
+                col,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                w!(""),
+            ) else {
+                return;
+            };
+            let _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            let utf: Vec<u16> = s.encode_utf16().collect();
+            let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
+            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {

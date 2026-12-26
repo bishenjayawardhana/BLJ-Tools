@@ -34,7 +34,8 @@ use win_context::win_native::{
     is_startup_enabled, migrate_legacy_startup_entry, set_startup_enabled,
 };
 use win_context::{
-    apply_per_surface_beautify, apply_shell_beautify, are_desktop_icons_visible, current_ram_mb,
+    acquire_host_mutex, apply_per_surface_beautify, apply_shell_beautify,
+    are_desktop_icons_visible, current_ram_mb,
     evaluate_active_scenario, is_glass_shell_running,
     is_primary_taskbar_autohide_tucked, is_taskbar_aligned_left, is_translucent_tb_running,
     launch_glass_shell, launch_target, open_glass_shell_settings, pick_video_file_dialog,
@@ -49,14 +50,14 @@ use win_context::{
     HUD_TEMP,
 };
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Icon, Window, WindowAttributes, WindowId};
+use winit::window::{Icon, Window, WindowId};
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/blj_tools_256.png");
 const LUCIDE_TTF: &[u8] = include_bytes!("../../../assets/lucide.ttf");
+const GREAT_VIBES_TTF: &[u8] = include_bytes!("../../../assets/GreatVibes-Regular.ttf");
 const EMBEDDED_XAML_TAP_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/blj_xaml_tap.dll"));
 const TOPBAR_H: f32 = 52.0;
 const FOOTER_H: f32 = 30.0;
@@ -378,6 +379,7 @@ impl TextState {
             }
         }
         db.load_font_data(LUCIDE_TTF.to_vec());
+        db.load_font_data(GREAT_VIBES_TTF.to_vec());
         let font_system = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
         let swash_cache = SwashCache::new();
         let cache = Cache::new(device);
@@ -435,8 +437,8 @@ fn prepare_and_render_text(
                 .weight(Weight::NORMAL)
         } else if use_cursive {
             Attrs::new()
-                .family(Family::Name("Segoe Script"))
-                .weight(Weight::BOLD)
+                .family(Family::Name("Great Vibes"))
+                .weight(Weight::NORMAL)
         } else {
             Attrs::new()
                 .family(Family::SansSerif)
@@ -1013,6 +1015,7 @@ struct ToolboxApp {
     feature_ram_entries: Vec<FeatureRamEntry>,
     last_ram_sample: Instant,
     last_hw_sample: Instant,
+    last_cfg_mtime: Option<std::time::SystemTime>,
 
     cursor: [f32; 2],
     hit_buttons: Vec<HitBtn>,
@@ -1204,6 +1207,7 @@ impl ToolboxApp {
             feature_ram_entries,
             last_ram_sample: Instant::now(),
             last_hw_sample: Instant::now(),
+            last_cfg_mtime: ToolboxConfig::path().metadata().and_then(|m| m.modified()).ok(),
             cursor: [0.0, 0.0],
             hit_buttons: Vec::with_capacity(96),
             toast: Some((
@@ -1337,13 +1341,69 @@ impl ToolboxApp {
     fn any_surface_active(&self) -> bool {
         self.surf_on.iter().any(|&b| b)
             || self.tray_overflow_glass
+            || self.taskview_bar_glass
             || self.hover_anim.enabled
+    }
+
+    fn reload_shared_config_if_changed(&mut self) {
+        let Ok(mtime) = ToolboxConfig::path().metadata().and_then(|m| m.modified()) else {
+            return;
+        };
+        if self.last_cfg_mtime == Some(mtime) {
+            return;
+        }
+        self.last_cfg_mtime = Some(mtime);
+        let cfg = ToolboxConfig::load();
+        self.app_brand_name = cfg.app_brand_name;
+        self.cursive_brand_monogram = cfg.cursive_brand_monogram;
+        self.taskview_bar_glass = cfg.taskview_bar_glass;
+        self.tray_overflow_glass = cfg.tray_overflow_glass;
+        self.wallpaper_auto_pause = cfg.wallpaper_auto_pause;
+
+        if cfg.clock_widget_enabled != self.clock_widget_enabled
+            || cfg.clock_widget_style != (self.clock_widget.style() as u8)
+        {
+            self.clock_widget_enabled = cfg.clock_widget_enabled;
+            self.clock_widget
+                .set_style(ClockWidgetStyle::from_u8(cfg.clock_widget_style));
+            if self.clock_widget_enabled {
+                self.clock_widget.start();
+            } else {
+                self.clock_widget.stop();
+            }
+        }
+        if cfg.stats_widget_enabled != self.stats_widget_enabled {
+            self.stats_widget_enabled = cfg.stats_widget_enabled;
+            if self.stats_widget_enabled {
+                self.stats_widget.start();
+            } else {
+                self.stats_widget.stop();
+            }
+        }
+        if cfg.double_click_desktop_hide != self.desktop_dbl_click.is_running() {
+            if cfg.double_click_desktop_hide {
+                self.desktop_dbl_click.start();
+            } else {
+                self.desktop_dbl_click.stop();
+            }
+        }
+        if cfg.live_wallpaper_path != self.live_wallpaper_path {
+            self.live_wallpaper_path = cfg.live_wallpaper_path;
+            if let Some(ref p) = self.live_wallpaper_path {
+                let _ = self.wallpaper.start_video(&PathBuf::from(p));
+            } else {
+                self.paused_video_path = None;
+                self.wallpaper.stop();
+            }
+        }
+        self.apply_all_surfaces_now();
     }
 
     fn tick_background_services(&mut self) -> bool {
         if self.headless {
             return false;
         }
+        self.reload_shared_config_if_changed();
         if self.last_ttb_check.elapsed() >= Duration::from_secs(4) {
             let prev_ttb = self.translucent_tb_running;
             let prev_glass = self.glass_shell_running;
@@ -2430,18 +2490,6 @@ if ($pins.Count -gt 0) {
             }
             ActionId::OpenTaskManager => {
                 let _ = launch_target("taskmgr.exe");
-            }
-            ActionId::LaunchFloatingDock => {
-                let adj = std::env::current_exe()
-                    .ok()
-                    .and_then(|p| p.parent().map(|d| d.join("blj-launcher.exe")))
-                    .filter(|p| p.is_file());
-                if let Some(exe) = adj {
-                    let _ = std::process::Command::new(exe).spawn();
-                    self.set_toast("Launched Floating Dock Bar");
-                } else {
-                    self.set_toast("Floating Dock binary (blj-launcher.exe) is in target/release");
-                }
             }
             ActionId::QuitCompletely => {}
         }
@@ -5521,13 +5569,7 @@ impl ApplicationHandler<TrayCommand> for ToolboxApp {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, cmd: TrayCommand) {
         match cmd {
             TrayCommand::OpenWindow => {
-                self.window_visible = true;
-                self.ui_dirty = true;
-                if let Some(w) = &self.window {
-                    w.set_visible(true);
-                    w.focus_window();
-                    w.request_redraw();
-                }
+                let _ = open_glass_shell_settings();
             }
             TrayCommand::ToggleHud => {
                 self.handle_action(ActionId::ToggleTaskbarHud);
@@ -5572,99 +5614,9 @@ impl ApplicationHandler<TrayCommand> for ToolboxApp {
         }
     }
 
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
-        }
-        let mut attrs = WindowAttributes::default()
-            .with_title(&format!(
-                "{} — Windows Customization, Hardware Monitor & Tweaks",
-                self.app_brand_name
-            ))
-            .with_inner_size(LogicalSize::new(1060.0, 700.0))
-            .with_visible(!self.startup_silent);
-        if let Some(icon) = load_window_icon() {
-            attrs = attrs.with_window_icon(Some(icon));
-        }
-        let window = Arc::new(
-            event_loop
-                .create_window(attrs)
-                .expect("Failed creating BLJ Tools window"),
-        );
-
-        if let Some(mon) = window.current_monitor() {
-            let mpos = mon.position();
-            let msize = mon.size();
-            let wsize = window.outer_size();
-            let x = mpos.x + ((msize.width as i32 - wsize.width as i32) / 2).max(0);
-            let y = mpos.y + ((msize.height as i32 - wsize.height as i32) / 2).max(0);
-            window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
-        }
-
-        self.ui_scale = (window.scale_factor() as f32).clamp(1.0, 3.0);
-        let size = window.inner_size();
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::DX12,
-            ..Default::default()
-        });
-        let surface = instance
-            .create_surface(window.clone())
-            .expect("Failed creating toolbox surface");
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .expect("No GPU adapter found");
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("blj_toolbox_device"),
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
-                ..Default::default()
-            },
-            None,
-        ))
-        .expect("Failed creating toolbox device");
-
-        let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| !f.is_srgb())
-            .unwrap_or(caps.formats[0]);
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(64),
-            height: size.height.max(64),
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 1,
-        };
-        surface.configure(&device, &config);
-
-        let ui_quads = UiQuadRenderer::new(&device, format);
-        let mut icons = IconRenderer::new(&device, format);
-        let logo_layer = icons.upload_icon(&queue, &load_logo_rgba64());
-        let text = TextState::new(&device, &queue, format, config.width, config.height);
-        self.gpu = Some(GpuState {
-            surface,
-            device,
-            queue,
-            config,
-            ui_quads,
-            icons,
-            logo_layer,
-            text,
-        });
-        if !self.startup_silent {
-            self.ui_dirty = true;
-            window.request_redraw();
-        }
-        self.window = Some(window);
-        trim_working_set();
+    fn resumed(&mut self, _event_loop: &ActiveEventLoop) {
+        // Unified Settings UI lives in BLJ Glass Shell (`blj-shell.exe`);
+        // `blj-toolbox.exe` runs as the lightweight headless background host for widgets, XAML tap & tray.
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -6069,6 +6021,16 @@ fn main() {
     }
 
     let startup_silent = args.iter().any(|a| a == "--startup");
+    if !acquire_host_mutex() {
+        if !startup_silent {
+            let _ = open_glass_shell_settings();
+        }
+        return;
+    }
+    if !startup_silent {
+        let _ = open_glass_shell_settings();
+    }
+
     let event_loop = EventLoop::<TrayCommand>::with_user_event()
         .build()
         .expect("Failed creating event loop");

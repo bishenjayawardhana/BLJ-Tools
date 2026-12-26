@@ -27,8 +27,8 @@ pub use shell_beautify::{
     ShellBeautifyTargets, ShellSurface,
 };
 pub use glass_shell_host::{
-    is_glass_shell_running, launch_glass_shell, locate_glass_shell_exe, open_glass_shell_settings,
-    stop_glass_shell,
+    acquire_host_mutex, is_glass_shell_running, launch_glass_shell, locate_glass_shell_exe,
+    open_glass_shell_settings, stop_glass_shell,
 };
 pub use xaml_tap_host::{
     aabbggrr_to_argb, evaluate_active_scenario, is_primary_taskbar_autohide_tucked,

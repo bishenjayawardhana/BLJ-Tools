@@ -61,15 +61,8 @@ fn drawer_height(st: &State) -> f32 {
     // Separator (1 + 10 + 10) + playlists + gap (10) + recent
     21.0 + playlists_h + 10.0 + recent_h
 }
-fn session_switcher_height(st: &State) -> f32 {
-    if st.players.len() > 1 {
-        26.0
-    } else {
-        0.0
-    }
-}
 fn media_height(st: &State) -> f32 {
-    186.0 + session_switcher_height(st) + drawer_height(st)
+    186.0 + drawer_height(st)
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -300,69 +293,31 @@ fn media(ui: &mut Ui, r: Rect) {
 
     let colors = st.wave.colors();
 
-    // Optional SMTC Multi-Session Switcher when more than 1 media session is active
+    // Subtle pagination dots + optional flush `<` / `>` chevrons when >1 media session is active
     if st.players.len() > 1 {
-        card_a.cut_top(4.0);
-        let switcher_r = card_a.cut_top(22.0);
         let active_key = active_player_key(&st.players, t);
-        let max_pw = ((switcher_r.w - 8.0) * 0.52).max(68.0);
-        let greedy_shown = {
-            let mut sx = switcher_r.x;
-            let mut count = 0usize;
-            for p in &st.players {
-                let rem = switcher_r.right() - sx;
-                if rem < 42.0 {
-                    break;
-                }
-                let name = st.app_name(&p.app);
-                let label = if name.is_empty() { p.app.as_str() } else { name.as_str() };
-                let weight = if active_key == Some(p.key) { 600 } else { 500 };
-                let natural = (ui.p.measure(label, 11.0, weight) + 24.0).clamp(50.0, max_pw);
-                sx += natural.min(rem) + 6.0;
-                count += 1;
-            }
-            count
-        };
-        let overflowed = st.players.len() >= 3 && greedy_shown < st.players.len();
-        let limit_x = switcher_r.right() - if overflowed { 48.0 } else { 0.0 };
-        let mut sx = switcher_r.x;
-        let mut shown = 0usize;
-        for p in &st.players {
-            let rem = limit_x - sx;
-            if rem < 42.0 {
-                break;
-            }
-            let name = st.app_name(&p.app);
-            let label = if name.is_empty() { p.app.as_str() } else { name.as_str() };
-            let active = active_key == Some(p.key);
-            let weight = if active { 600 } else { 500 };
-            let natural = (ui.p.measure(label, 11.0, weight) + 24.0).clamp(50.0, max_pw);
-            let pw = natural.min(rem);
-            let pill = rect(sx, switcher_r.y, pw, switcher_r.h);
-            let bg = if active { colors[0].alpha(0.22) } else { c.text.alpha(0.07) };
-            ui.p.fill(pill, 11.0, bg);
-            if active {
-                ui.p.stroke(pill, 11.0, 1.0, colors[0].alpha(0.45));
-            }
-            let dot_col = if p.playing { c.good } else { c.faint };
-            ui.p.circle(pill.x + 10.5, pill.cy(), 2.5, dot_col);
-            ui.text(label, rect(pill.x + 17.0, pill.y, (pill.w - 23.0).max(8.0), pill.h), 11.0, weight, if active { c.text } else { c.dim });
-            ui.spot(pill, label, 11.0, Act::Media(blj_shell_platform::media::Cmd::Select(p.key))).role = Role::Radio(active);
-            sx += pw + 6.0;
-            shown += 1;
+        let active_idx = active_key
+            .and_then(|k| st.players.iter().position(|p| p.key == k))
+            .unwrap_or(0);
+        let len = st.players.len();
+        let dot_count = len.min(6);
+        let dots_w = dot_count as f32 * 8.0;
+        let mut dx = overlay.right() - dots_w - 4.0;
+        let dy = hero.y + 13.0;
+        for i in 0..dot_count {
+            let on = i == (active_idx % dot_count);
+            ui.p.circle(dx + 3.0, dy, if on { 3.0 } else { 2.0 }, if on { white } else { soft_white.alpha(0.55) });
+            dx += 8.0;
         }
-        if overflowed && shown < st.players.len() {
-            let more = st.players.len() - shown;
-            let rem = switcher_r.right() - sx;
-            if rem >= 32.0 {
-                let more_lbl = format!("+{more}");
-                let cw = (ui.p.measure(&more_lbl, 11.0, 600) + 26.0).clamp(38.0, rem);
-                let pill = rect(sx, switcher_r.y, cw, switcher_r.h);
-                ui.p.fill(pill, 11.0, c.text.alpha(0.07));
-                ui.p.icon(g::CAST, rect(pill.x + 6.0, pill.y, 14.0, pill.h), 10.5, c.dim);
-                ui.text(&more_lbl, rect(pill.x + 21.0, pill.y, (pill.w - 25.0).max(8.0), pill.h), 11.0, 600, c.dim);
-                ui.spot(pill, tr("Another player"), 11.0, Act::Media(blj_shell_platform::media::Cmd::Other));
-            }
+        if st.cfg.home.media_switch_arrows {
+            let prev_key = st.players[(active_idx + len - 1) % len].key;
+            let next_key = st.players[(active_idx + 1) % len].key;
+            let left_r = rect(hero.x + 2.0, hero.cy() - 14.0, 22.0, 28.0);
+            let right_r = rect(hero.right() - 24.0, hero.cy() - 14.0, 22.0, 28.0);
+            ui.p.icon(g::LEFT, left_r, 12.0, soft_white);
+            ui.spot(left_r, tr("Previous"), 10.0, Act::Media(blj_shell_platform::media::Cmd::Select(prev_key)));
+            ui.p.icon(g::RIGHT, right_r, 12.0, soft_white);
+            ui.spot(right_r, tr("Next"), 10.0, Act::Media(blj_shell_platform::media::Cmd::Select(next_key)));
         }
     }
 
@@ -720,9 +675,9 @@ mod tests {
         st.players.push(Player { key: 1, app: "Spotify.exe".into(), playing: true, can_play_pause: true, can_prev: true, can_next: true });
         assert_eq!(media_height(&st), 186.0);
         st.players.push(Player { key: 2, app: "PotPlayerMini64.exe".into(), playing: false, can_play_pause: true, can_prev: true, can_next: true });
-        assert_eq!(media_height(&st), 212.0);
+        assert_eq!(media_height(&st), 186.0);
         st.media_expanded = true;
-        assert!(media_height(&st) > 212.0);
+        assert!(media_height(&st) > 186.0);
     }
 
     #[test]

@@ -80,10 +80,32 @@ pub fn launch_glass_shell(try_mode: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Open BLJ Glass Shell's native Settings window (if already running, opens its settings; otherwise starts it).
+/// Acquire the single-instance host mutex (`Local\BLJ_Tools_Host_Mutex`).
+/// Returns `true` if this process is the first/primary host instance, `false` if already running.
+pub fn acquire_host_mutex() -> bool {
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        let name: Vec<u16> = "Local\\BLJ_Tools_Host_Mutex\0".encode_utf16().collect();
+        match CreateMutexW(None, false, windows::core::PCWSTR(name.as_ptr())) {
+            Ok(h) => {
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    false
+                } else {
+                    std::mem::forget(h);
+                    true
+                }
+            }
+            Err(_) => true,
+        }
+    }
+}
+
+/// Open BLJ Glass Shell's native Settings window (if already running, opens its settings; otherwise starts it directly into Settings).
 pub fn open_glass_shell_settings() -> Result<(), String> {
     let exe = locate_glass_shell_exe().ok_or_else(|| "blj-shell.exe not found".to_string())?;
     Command::new(&exe)
+        .arg("--settings")
         .spawn()
         .map_err(|e| format!("Failed opening BLJ Glass Shell settings: {e}"))?;
     Ok(())

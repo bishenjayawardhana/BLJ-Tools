@@ -67,6 +67,7 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    ChosenFont(String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
     ShareFiles(Vec<PathBuf>),
@@ -480,6 +481,16 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
+        }
+    });
+}
+
+/// Let the user choose a custom `.ttf` / `.otf` font for the entire shell.
+pub fn choose_font(link: &Link) {
+    let link = link.clone();
+    thread("font", move || {
+        if let Some(p) = crate::pick::font_file() {
+            link.send(Msg::ChosenFont(p));
         }
     });
 }

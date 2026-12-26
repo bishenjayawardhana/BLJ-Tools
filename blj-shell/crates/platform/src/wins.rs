@@ -1059,6 +1059,37 @@ pub fn is_maximized_on(h: isize, mon_id: isize) -> bool {
     }
 }
 
+/// Expands a maximized window to cover the full monitor bounds (`mon.x..mon.x+mon.w`, `mon.y..mon.y+mon.h`)
+/// when `Hide::Covered` hides the bar, eliminating the work-area gap without clearing `WS_MAXIMIZE`.
+pub fn expand_maximized_to_monitor(h: isize, mon: &crate::util::Monitor) {
+    if !is_maximized_on(h, mon.id) {
+        return;
+    }
+    unsafe {
+        let w = hwnd(h);
+        let mut r = RECT::default();
+        if GetWindowRect(w, &mut r).is_err() {
+            return;
+        }
+        let mon_bottom = mon.y + mon.h;
+        if r.top <= mon.y && r.bottom >= mon_bottom {
+            return;
+        }
+        let new_y = r.top.min(mon.y);
+        let new_bottom = r.bottom.max(mon_bottom);
+        let new_h = (new_bottom - new_y).max(mon.h);
+        let _ = SetWindowPos(
+            w,
+            None,
+            r.left,
+            new_y,
+            r.right - r.left,
+            new_h,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+    }
+}
+
 /// Clamps a non-fullscreen, non-minimized window out of the reserved bar strip so floating
 /// windows cannot overlap or hide behind the bar when `reserve_space` is active.
 pub fn clamp_out_of_bar(h: isize, mon: &crate::util::Monitor, top: bool, strip_px: i32) {

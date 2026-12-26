@@ -73,6 +73,7 @@ impl App {
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
+            Ev::HWheel(h, d, x, y) => self.hwheel(h, d, x, y),
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
             _ => {}
@@ -658,6 +659,43 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+    }
+    fn hwheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {
+        if self.st.players.len() <= 1 {
+            return;
+        }
+        let Some(n) = self.index(h) else { return };
+        let (x, y) = self.screens[n].point(x, y);
+        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let over_media = matches!(
+            self.screens[n].surface(slot).map(|s| &s.what),
+            Some(What::Home | What::Island(Island::Pill))
+        );
+        if !over_media {
+            return;
+        }
+        let now = Instant::now();
+        if self.hwheel_at.is_some_and(|t| now.duration_since(t) < Duration::from_millis(280)) {
+            self.hwheel_acc = 0;
+            return;
+        }
+        self.hwheel_acc += delta;
+        if self.hwheel_acc.abs() < 120 {
+            return;
+        }
+        let forward = self.hwheel_acc > 0;
+        self.hwheel_acc = 0;
+        self.hwheel_at = Some(now);
+        let active_idx = self
+            .st
+            .track
+            .as_ref()
+            .and_then(|t| self.st.players.iter().position(|p| p.app.eq_ignore_ascii_case(&t.app)))
+            .unwrap_or(0);
+        let len = self.st.players.len();
+        let next_idx = if forward { (active_idx + 1) % len } else { (active_idx + len - 1) % len };
+        let key = self.st.players[next_idx].key;
+        let _ = self.to.media.send(blj_shell_platform::media::Cmd::Select(key));
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
