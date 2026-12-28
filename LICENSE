@@ -1,0 +1,36 @@
+BLJ Tools License — All Rights Reserved
+
+Copyright (c) 2026 Bishen Jayawardhana (bishenjayawardhana). All rights reserved.
+
+1. Permitted Use (Official Releases Only)
+Permission is hereby granted, free of charge, to any individual to download,
+install, and use official, unmodified compiled releases of BLJ Tools
+("the Software") obtained directly from https://github.com/bishenjayawardhana/BLJ-Tools
+solely for personal, non-commercial use on Windows devices they own or control.
+
+2. Prohibited Actions
+Except as explicitly permitted in Section 1 or by prior written authorization
+from the copyright holder, you may NOT:
+  a) Copy, modify, adapt, translate, or create derivative works of the Software;
+  b) Redistribute, mirror, repackage, bundle, sell, rent, lease, sublicense,
+     or otherwise distribute the Software or any modified binaries;
+  c) Reverse engineer, decompile, disassemble, or otherwise attempt to derive
+     source code, internal designs, or assets from the compiled binaries;
+  d) Use the Software for commercial distribution, SaaS, OEM pre-installation,
+     or paid bundling without a separate written license.
+
+3. Branding & Attribution Protection ("blj - ")
+All trademarks, trade names, logos, visual identity, and branding associated
+with BLJ Tools — including without limitation the "blj - " prefix, "blj - tools",
+"BLJ Tools", the BLJ logo, and author attribution — are the exclusive property
+of Bishen Jayawardhana. You may NOT remove, hide, obscure, alter, or replace
+the "blj - " branding, logo, copyright notices, or attribution anywhere in the
+Software, its user interface, installer, or documentation.
+
+4. No Warranty
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
