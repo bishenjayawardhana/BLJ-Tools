@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="580" viewBox="0 0 960 580" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="960" y2="580" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090B12"/>
+      <stop offset="50%" stop-color="#0F1424"/>
+      <stop offset="100%" stop-color="#090D18"/>
+    </linearGradient>
+    <radialGradient id="orb1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(230 151) rotate(35) scale(403 278)">
+      <stop offset="0%" stop-color="#A78BFA" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#A78BFA" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(749 441) rotate(-25) scale(384 267)">
+      <stop offset="0%" stop-color="#EC4899" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#EC4899" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glassBorder" x1="48" y1="48" x2="48" y2="532" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="pillGrad" x1="360" y1="198" x2="600" y2="198" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A78BFA" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#EC4899" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="topSpec" x1="88" y1="48" x2="872" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="580" rx="24" fill="url(#bg)"/>
+  <rect width="960" height="580" rx="24" fill="url(#orb1)"/>
+  <rect width="960" height="580" rx="24" fill="url(#orb2)"/>
+
+  <!-- Glass Card Frame -->
+  <rect x="48" y="48" width="864" height="484" rx="22" fill="#FFFFFF" fill-opacity="0.045" stroke="url(#glassBorder)" stroke-width="1.25"/>
+  <line x1="96" y1="48" x2="864" y2="48" stroke="url(#topSpec)" stroke-width="1.5"/>
+
+  <!-- Minimal Liquid Bar Silhouette -->
+  <rect x="310" y="82" width="340" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1"/>
+  <circle cx="328" cy="93" r="4.5" fill="#A78BFA" fill-opacity="0.85"/>
+  <rect x="342" y="90" width="44" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.25"/>
+  <rect x="432" y="87" width="96" height="12" rx="6" fill="#EC4899" fill-opacity="0.32"/>
+  <rect x="586" y="90" width="48" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.25"/>
+
+  <!-- Shot Badge -->
+  <rect x="360" y="198" width="240" height="32" rx="16" fill="url(#pillGrad)" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1"/>
+  <text x="480" y="218" text-anchor="middle" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6">SHOT 11 · CONTROL PANEL</text>
+
+  <!-- Title & Subtitle -->
+  <text x="480" y="296" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="32" font-weight="700" letter-spacing="-0.5">Unified Control Panel — Appearance</text>
+  <text x="480" y="334" text-anchor="middle" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="400">Liquid Level 1 &amp; Level 2 · Liquid Frost · Edge-Reveal Glow · Custom Fonts</text>
+
+  <!-- Bottom Placeholder Caption -->
+  <rect x="338" y="474" width="284" height="30" rx="15" fill="#0F172A" fill-opacity="0.7" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1"/>
+  <text x="480" y="493" text-anchor="middle" fill="#CBD5E1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="500">blj - tools v0.5.3 · Screenshot Placeholder</text>
+</svg>
