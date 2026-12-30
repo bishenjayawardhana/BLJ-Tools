@@ -74,13 +74,13 @@
 ## 📦 Installation
 
 ### Option 1: 1-Click Standalone Installer (Recommended)
-1. Download **`BLJ-Tools-Setup.exe`** from the [Latest Release](https://github.com/bishenjayawardhana/BLJ-Tools/releases/latest).
+1. Download [**`BLJ-Tools-Setup.exe`**](https://github.com/bishenjayawardhana/BLJ-Tools/releases/latest/download/BLJ-Tools-Setup.exe) (or view the [Latest Release](https://github.com/bishenjayawardhana/BLJ-Tools/releases/latest)).
 2. Run **`BLJ-Tools-Setup.exe`** — **no Administrator / UAC prompt required**.
    - Installs cleanly into `%LOCALAPPDATA%\BLJ_Tools\`.
    - Registers **BLJ Tools** in Start Menu and Windows Settings → Installed Apps (supports `--quiet` and `--uninstall`).
 
 ### Option 2: Portable ZIP (No Installer)
-1. Download **`BLJ-Tools-Portable.zip`** from the [Latest Release](https://github.com/bishenjayawardhana/BLJ-Tools/releases/latest).
+1. Download [**`BLJ-Tools-Portable.zip`**](https://github.com/bishenjayawardhana/BLJ-Tools/releases/latest/download/BLJ-Tools-Portable.zip) (or browse the [Latest Release](https://github.com/bishenjayawardhana/BLJ-Tools/releases/latest)).
 2. Extract anywhere and launch `blj-shell.exe` or `blj-toolbox.exe`.
 
 ---
